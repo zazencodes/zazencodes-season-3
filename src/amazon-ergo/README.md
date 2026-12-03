@@ -50,8 +50,8 @@ The recordings follow the same lesson from top to bottom so you can compare how 
 
 **Amazon Ergo**
 
-<!-- Paste the GitHub attachment URL for Ergo.mp4 here. -->
+https://github.com/user-attachments/assets/7d3be009-10ad-439a-b599-d66b6158ff61
 
 **OpenAI GPT-6.1 Sol**
 
-<!-- Paste the GitHub attachment URL for OpenAI.mp4 here. -->
+https://github.com/user-attachments/assets/bc225dfe-9960-49df-9495-35c80acda47a
