@@ -1,7 +1,5 @@
 # Amazon Ergo in Pi
 
-The demo runs two Pi sessions against separate worktrees of the same Vue site. Amazon Ergo and OpenAI GPT-6.1 Sol each received the same request to add a sidebar to the AI Engineer Roadmap lessons.
-
 ## Connect Pi to Amazon Bedrock
 
 1. Install Pi and AWS CLI v2. In AWS IAM Identity Center, use a permission set that allows `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` for Ergo's global inference profile, the Ergo foundation model in `us-east-1`, and its global foundation model ARN. AWS documents the resource formats and organization policy requirements in its [global cross-Region inference guide](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html).
@@ -15,43 +13,24 @@ The demo runs two Pi sessions against separate worktrees of the same Vue site. A
 
 3. Add the model definition from [pi/models.json](pi/models.json) to `~/.pi/agent/models.json`. If the file already exists, append the Ergo entry under `providers.amazon-bedrock.models`. Otherwise, copy the supplied file there.
 
-## Run the comparison
+4. Start Pi with the AWS profile you configured.
 
-From the first worktree, start Pi with the AWS profile you configured. The demo used the default AWS profile on the recording machine.
+   ```sh
+   AWS_PROFILE=ergo AWS_REGION=us-east-1 pi --model amazon-bedrock/global.amazon.ergo-1.0
+   ```
 
-```sh
-AWS_PROFILE=ergo AWS_REGION=us-east-1 pi --model amazon-bedrock/global.amazon.ergo-1.0
-```
+## Results
 
-From the second worktree, start Pi with your OpenAI API key available.
-
-```sh
-pi --model openai/gpt-6.1-sol
-```
-
-The recording setup also included the Pi web-access extension for fetching the reference article. Install it with `pi install npm:pi-web-access` before starting Pi to make those tools available.
-
-Both sessions received this prompt verbatim.
+I gave Amazon Ergo and GPT-6.2 Sol the same prompt in separate copies of my website.
 
 > Add a sidebar to my articles for the ai engineer roadmap in the same style as this example: https://claude.dev/blog/solving-code-review-at-anthropic/
 
-## Demo previews
+Here’s how each sidebar behaved as I scrolled through the same article.
 
-These links open the Course Welcome lesson while the corresponding local preview servers are running. Worktree paths are relative to the website checkout.
-
-| Version | Preview | Worktree |
-| --- | --- | --- |
-| Ergo | [Open on port 5187](http://127.0.0.1:5187/courses/ai-engineer-roadmap/introduction/what-is-ai-engineering-/course-welcome) | `.worktrees/roadmap-sidebar-ergo` |
-| OpenAI | [Open on port 5188](http://127.0.0.1:5188/courses/ai-engineer-roadmap/introduction/what-is-ai-engineering-/course-welcome) | `.worktrees/roadmap-sidebar-second-model` |
-
-### Multi-Layer Networks
-
-The recordings follow the same lesson from top to bottom so you can compare how each sidebar tracks the current section.
-
-**Amazon Ergo**
+### Amazon Ergo · High thinking
 
 https://github.com/user-attachments/assets/7d3be009-10ad-439a-b599-d66b6158ff61
 
-**OpenAI GPT-6.1 Sol**
+### GPT-6.2 Sol · Extra high thinking
 
 https://github.com/user-attachments/assets/bc225dfe-9960-49df-9495-35c80acda47a
