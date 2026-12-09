@@ -28,6 +28,7 @@ Usage (run inside the target repo, or pass --repo <dir>):
   software-factory discard <job>                                     remove the job's resources
   software-factory update <job>                                      merge main into the job and re-check
   software-factory approve-spec <job>                                continue after spec approval
+  software-factory retry <job>                                       resume a failed job from its failed stage
   software-factory video <job>                                       record a video of the job's preview
   software-factory clean                                             discard everything (runner stopped)`;
 
@@ -314,6 +315,7 @@ async function main(argv: string[]) {
     case 'discard':
     case 'update':
     case 'approve-spec':
+    case 'retry':
     case 'video': {
       if (args.length !== 1) fail(`${command} needs one job id`);
       await post(root, `/api/jobs/${args[0]}/${command}`, {});

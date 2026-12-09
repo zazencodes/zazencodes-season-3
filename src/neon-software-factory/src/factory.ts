@@ -30,6 +30,9 @@ const MAX_DIFF = 120_000;
 
 export type Request = { text: string; source?: string | null };
 
+/** Where a pipeline starts: a new job, an approved spec, an update from main, or a retry. */
+type From = 'spec' | 'setup' | 'update' | 'review' | 'preview';
+
 /** A FIFO mutex: run() calls execute one at a time in arrival order. */
 class Lock {
   private tail: Promise<unknown> = Promise.resolve();
@@ -259,6 +262,16 @@ export class Factory {
     this.launch(job, 'update');
   }
 
+  /** Resume a failed job from the stage it failed in. Spec, review and preview failures can resume. */
+  retry(id: string): void {
+    const job = this.store.get(id);
+    if (job.stage !== 'failed') fail(`${id} is in ${job.stage}. Only a failed job can be retried.`);
+    const from = job.failedIn;
+    if (from !== 'spec' && from !== 'review' && from !== 'preview') fail(`${id} failed in ${from}, which cannot be retried. Discard it and submit the request again.`);
+    this.log(job, `Retrying from ${from}`);
+    this.launch(job, from);
+  }
+
   approve(id: string): Promise<void> {
     const job = this.store.get(id);
     if (job.stage !== 'ready') fail(`${id} is in ${job.stage}. Only a job waiting for a decision can be approved.`);
@@ -335,7 +348,7 @@ export class Factory {
 
   // ---------------------------------------------------------------- pipeline
 
-  private launch(job: Job, from: 'spec' | 'setup' | 'update') {
+  private launch(job: Job, from: From) {
     const controller = new AbortController();
     this.controllers.set(job.id, controller);
     const work = this.pipeline(job, from, controller.signal).finally(() => {
@@ -345,7 +358,7 @@ export class Factory {
     this.running.set(job.id, work);
   }
 
-  private async pipeline(job: Job, from: 'spec' | 'setup' | 'update', signal: AbortSignal): Promise<void> {
+  private async pipeline(job: Job, from: From, signal: AbortSignal): Promise<void> {
     job.error = null;
     job.failedIn = null;
     this.setStage(job, 'queued');
@@ -360,11 +373,11 @@ export class Factory {
           return;
         }
       }
-      if (from === 'update') await this.updateStage(job, signal);
-      else {
+      if (from === 'spec' || from === 'setup') {
         await this.setupStage(job, signal);
         await this.buildLoop(job, 'initial', '', signal);
-      }
+      } else if (from === 'update') await this.updateStage(job, signal);
+      else if (from === 'review') await this.resumeReviews(job, signal);
       await this.previewStage(job, signal);
       if (this.config.video.recordEveryJob) this.launchVideo(job);
     } catch (error) {
@@ -521,33 +534,18 @@ export class Factory {
     }
   }
 
-  /** Build, migrate, check and review until the reviewers pass or the rounds run out. */
-  private async buildLoop(job: Job, firstReason: Round['reason'], firstFeedback: string, signal: AbortSignal) {
-    const wt = this.git.at(job.worktree);
+  /**
+   * Build, migrate, check and review until the reviewers pass or the rounds run out. `resume` skips the
+   * build and checks of a round that already passed them, and reviews it again.
+   */
+  private async buildLoop(job: Job, firstReason: Round['reason'], firstFeedback: string, signal: AbortSignal, resume?: { round: Round; attempt: number }) {
     let reason = firstReason;
     let feedback = firstFeedback;
-    for (let attempt = 1; ; attempt++) {
-      const n = job.rounds.length + 1;
-      const round: Round = {
-        n, reason,
-        build: { session: `builder-r${n}`, commit: null, summary: null, files: [] },
-        checks: { status: 'pending', output: null },
-        reviews: Object.fromEntries(this.config.workflow.reviewers.map((r) => [r, { verdict: 'pending', session: null, report: null }])),
-      };
-      job.rounds.push(round);
-      this.setStage(job, 'build', `Round ${n}: building${reason === 'initial' ? '' : ` (${reason === 'review' ? 'addressing review findings' : reason === 'checks' ? 'fixing failed checks' : 'resolving conflicts with ' + this.config.mainBranch})`}`);
+    for (let attempt = resume?.attempt ?? 1; ; attempt++) {
+      const round = resume && attempt === resume.attempt ? resume.round : await this.buildRound(job, reason, feedback, signal);
+      const n = round.n;
 
-      const first = reason === 'initial';
-      const startHead = await wt.head();
-      round.build.summary = await this.session(job, {
-        key: round.build.session, role: 'builder', round: n,
-        roleFile: first ? 'builder' : 'builder-rework', vars: this.vars(job, { round: n, feedback }),
-        cwd: job.worktree, env: this.jobEnv(job), tools: this.config.tools.builder, piSession: 'builder.jsonl', signal,
-      });
-      await this.stopStrayListeners(job);
-      await this.commitRound(job, round, wt, first, startHead);
-
-      if (!(await this.checkStage(job, round, signal))) {
+      if (round.checks.status !== 'passed') {
         if (attempt < this.config.workflow.maxBuildRounds) {
           reason = 'checks';
           feedback = `The checks failed after your last change. Fix the cause, then stop.\n\n${tail(round.checks.output ?? '', 80)}`;
@@ -569,6 +567,40 @@ export class Factory {
       this.log(job, `Round ${n}: ${changes.map(([n]) => n).join(', ')} still request changes and the build rounds are used up. The operator decides.`, 'error');
       return;
     }
+  }
+
+  /** One build round: the builder's session, its commit, then migrations and checks. */
+  private async buildRound(job: Job, reason: Round['reason'], feedback: string, signal: AbortSignal): Promise<Round> {
+    const wt = this.git.at(job.worktree);
+    const n = job.rounds.length + 1;
+    const round: Round = {
+      n, reason,
+      build: { session: `builder-r${n}`, commit: null, summary: null, files: [] },
+      checks: { status: 'pending', output: null },
+      reviews: Object.fromEntries(this.config.workflow.reviewers.map((r) => [r, { verdict: 'pending', session: null, report: null }])),
+    };
+    job.rounds.push(round);
+    this.setStage(job, 'build', `Round ${n}: building${reason === 'initial' ? '' : ` (${reason === 'review' ? 'addressing review findings' : reason === 'checks' ? 'fixing failed checks' : 'resolving conflicts with ' + this.config.mainBranch})`}`);
+
+    const first = reason === 'initial';
+    const startHead = await wt.head();
+    round.build.summary = await this.session(job, {
+      key: round.build.session, role: 'builder', round: n,
+      roleFile: first ? 'builder' : 'builder-rework', vars: this.vars(job, { round: n, feedback }),
+      cwd: job.worktree, env: this.jobEnv(job), tools: this.config.tools.builder, piSession: 'builder.jsonl', signal,
+    });
+    await this.stopStrayListeners(job);
+    await this.commitRound(job, round, wt, first, startHead);
+    await this.checkStage(job, round, signal);
+    return round;
+  }
+
+  /** Review the last round again, then carry on the build loop it belongs to. */
+  private async resumeReviews(job: Job, signal: AbortSignal) {
+    const round = job.rounds.at(-1) ?? fail(`${job.id} has no round to review`);
+    if (round.checks.status !== 'passed') fail(`Round ${round.n} of ${job.id} did not pass its checks, so it cannot be reviewed`);
+    const loopStart = job.rounds.findLastIndex((r) => r.reason === 'initial' || r.reason === 'update');
+    await this.buildLoop(job, round.reason, '', signal, { round, attempt: job.rounds.length - loopStart });
   }
 
   /** Commit the builder's work. It is told not to commit, but if it did, its commits count too. */

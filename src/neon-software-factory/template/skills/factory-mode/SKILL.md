@@ -38,6 +38,7 @@ If `start` fails because Pi has no key for its model, ask the user to add the ke
   - `software-factory discard <job>` removes the job's worktree, branches, Neon branch and preview without merging.
   - `software-factory update <job>` merges main into the job when an approval reports conflicts. The builder resolves them and the checks and reviews run again. Then run `wait`.
   - `software-factory approve-spec <job>` continues a job that is waiting for spec approval.
+  - `software-factory retry <job>` resumes a failed job from the stage it failed in. It works for jobs that failed in spec, review or preview; for any other stage, discard the job and submit it again. Then run `wait`.
   - `software-factory video <job>` records a video of the job's preview. If it prints a setup prompt, show it to the user.
 - **When a job fails**, report the stage it failed in and its error from `status`.
 - Answering questions and reading code is fine. Edit the main checkout yourself only if the user explicitly asks you to.

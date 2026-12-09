@@ -189,7 +189,7 @@ export function startServer(factory: Factory, port: number): Promise<http.Server
         broadcast('models', models);
         return json(res, 200, models);
       }
-      const action = /^\/api\/jobs\/([a-z0-9-]+)\/(approve|discard|approve-spec|update)$/.exec(p);
+      const action = /^\/api\/jobs\/([a-z0-9-]+)\/(approve|discard|approve-spec|update|retry)$/.exec(p);
       if (action) {
         const [, id, verb] = action;
         if (verb === 'approve') {
@@ -198,6 +198,7 @@ export function startServer(factory: Factory, port: number): Promise<http.Server
         } else if (verb === 'discard') {
           factory.discard(id).catch(() => {});
         } else if (verb === 'approve-spec') factory.approveSpec(id);
+        else if (verb === 'retry') factory.retry(id);
         else factory.update(id);
         return json(res, 202, { ok: true });
       }

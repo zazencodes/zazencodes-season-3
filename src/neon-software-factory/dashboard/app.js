@@ -490,6 +490,7 @@ function actionsFor(job) {
     b.push(`<button class="btn btn-primary" data-act="approve"${wait}>Approve and merge</button>`);
   }
   if (job.stage === 'spec-approval') b.push(`<button class="btn btn-primary" data-act="approve-spec">Approve spec</button>`);
+  if (job.stage === 'failed' && ['spec', 'review', 'preview'].includes(job.failedIn)) b.push(`<button class="btn btn-primary" data-act="retry" title="Resume this job from the ${esc(job.failedIn)} stage">Retry</button>`);
   if (!['merged', 'discarded', 'discarding', 'approving'].includes(job.stage)) b.push(`<button class="btn btn-danger" data-act="discard">Discard</button>`);
   return b.join('');
 }
@@ -871,7 +872,7 @@ async function act(id, verb) {
   }
   try {
     await api(`/api/jobs/${id}/${verb}`, {});
-    toast({ approve: `Merging ${id}`, discard: `Discarding ${id}`, update: `Updating ${id} from ${state.meta.mainBranch}`, 'approve-spec': `Spec approved for ${id}` }[verb]);
+    toast({ approve: `Merging ${id}`, discard: `Discarding ${id}`, update: `Updating ${id} from ${state.meta.mainBranch}`, 'approve-spec': `Spec approved for ${id}`, retry: `Retrying ${id}` }[verb]);
   } catch (error) {
     toast(error.message, true);
   }

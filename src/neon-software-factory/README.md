@@ -138,6 +138,7 @@ software-factory wait 003-csv-export              # follow it until it needs you
 software-factory approve 003-csv-export           # merge into main, migrate main, clean up
 software-factory discard 004-dark-mode            # stop the preview, delete worktree and branches
 software-factory update 002-plan-tabs             # merge main into the job; the builder resolves conflicts
+software-factory retry 002-plan-tabs              # resume a failed job from its spec, review or preview stage
 software-factory video 003-csv-export             # record a video of the preview (optional, see below)
 software-factory stop                             # stop the factory started with `start`
 software-factory clean                            # with the factory stopped: discard every job, remove leftover worktrees and factory/* Git branches
