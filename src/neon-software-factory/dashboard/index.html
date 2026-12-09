@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Factory</title>
+<link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="wordmark" href="#/"><span class="mark" aria-hidden="true"></span>Software Factory</a>
+  <span class="app-name" id="app-name"></span>
+  <span class="repo mono" id="repo"></span>
+  <span class="spacer"></span>
+  <span class="chip mono" id="main-branch" title="Jobs branch from and merge into this branch"></span>
+  <span class="chip mono" id="model" title="System default Pi model and effort"></span>
+  <span class="conn" id="conn" hidden><span class="dot"></span>Reconnecting</span>
+</header>
+<main id="view" class="view"></main>
+<nav class="floor" id="floor" aria-label="Where every job is"></nav>
+<dialog id="submit-dialog" class="dialog" aria-labelledby="submit-title"></dialog>
+<dialog id="confirm-dialog" class="dialog dialog-small" aria-labelledby="confirm-title"></dialog>
+<dialog id="setup-dialog" class="dialog" aria-labelledby="setup-title"></dialog>
+<dialog id="model-dialog" class="dialog" aria-labelledby="model-title"></dialog>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

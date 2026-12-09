@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test fixture: tests put this folder first on PATH so the factory runs fake-ffmpeg.ts as ffmpeg.
+exec node "$(dirname "$0")/../fake-ffmpeg.ts" "$@"
