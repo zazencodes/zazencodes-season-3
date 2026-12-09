@@ -92,11 +92,14 @@ The factory branches the project's Neon database for every job. Ask your agent:
 Connect the factory to this project's Neon database.
 ```
 
-Steps for the agent: make sure the project's `.env` has `NEON_PROJECT_ID` and `DATABASE_URL` for the Neon main branch. Find the project id with `npx neon@latest projects list`. Write the connection string straight into `.env` so it is never printed:
+Steps for the agent: the project's data must already be on a Neon project's main branch. If it isn't, stop and tell the user. Otherwise:
 
-```bash
-printf 'DATABASE_URL="%s"\n' "$(npx neon@latest connection-string main --ssl verify-full --project-id <id>)" >> .env
-```
+1. Find the project id with `npx neon@latest projects list`, and set `NEON_PROJECT_ID=<id>` in `.env`.
+2. Remove any `DATABASE_URL` line already in `.env`, then write the main branch's connection string straight into `.env`, so it is never printed:
+
+   ```bash
+   printf 'DATABASE_URL="%s"\n' "$(npx neon@latest connection-string main --ssl verify-full --project-id <id>)" >> .env
+   ```
 
 ## Pi's keys: factory/.env
 
