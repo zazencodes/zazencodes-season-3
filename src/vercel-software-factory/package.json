@@ -1,0 +1,33 @@
+{
+  "name": "software-factory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.ts",
+    "build": "vite build web --outDir ../dist --emptyOutDir",
+    "check": "tsc --noEmit",
+    "test": "node --test server/*.test.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@vercel/oidc": "^6.0.3",
+    "@vercel/sandbox": "^5.4.1",
+    "express": "^5.3.0",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

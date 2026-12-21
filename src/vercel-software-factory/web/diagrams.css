@@ -1,0 +1,21 @@
+.factory-diagram {
+  --gateway: #338dec;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  background: #191919;
+  border-radius: 8px;
+}
+.factory-diagram svg {
+  display: block;
+  width: 100%;
+  min-width: 1080px;
+  font: 15px 'Geist Variable', sans-serif;
+  fill: #eee;
+}
+.factory-diagram .diagram-label { font-size: 18px; font-weight: 500 }
+.factory-diagram .diagram-muted { fill: #a1a1a1 }
+.factory-diagram .diagram-mono { font-family: var(--mono, 'Geist Mono Variable', monospace) }
+.factory-diagram .timeline { font-size: 14px }
+.factory-diagram .timeline .diagram-label { font-size: 16px }

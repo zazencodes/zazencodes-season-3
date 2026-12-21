@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env*
+!.env.example
+.vercel/
+.DS_Store
+*.log
+.impeccable/review/
+.vercel
