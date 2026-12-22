@@ -1,5 +1,13 @@
 # OSS Newsletter
 
+<p align="center">
+  <a href="https://youtu.be/wN-Oq1oaPUY">
+    <img src="docs/assets/video-thumbnail.jpg" alt="Watch the full build on YouTube: I built an open source newsletter platform to replace Kit" width="100%">
+  </a>
+</p>
+
+<p align="center"><strong><a href="https://youtu.be/wN-Oq1oaPUY">▶ Watch the full build on YouTube: I built an open source newsletter platform to replace Kit</a></strong></p>
+
 I vibe-coded a minimal version of Kit for my own newsletter. You get a signup page on your domain, a three-email welcome sequence, and an editor that runs on your laptop.
 
 **[Set up your newsletter](docs/setup.md)** · [See the subscriber list](#manage-your-list) · [Read the build spec](docs/specs/2026-12-14-initial-build.md)
