@@ -1,0 +1,84 @@
+/* The writing surface. Close to the email's rhythm, in the app's own colours. */
+.email-prose {
+  outline: none;
+  min-height: 55vh;
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  color: var(--foreground);
+}
+.email-prose > * + * {
+  margin-top: 1.1em;
+}
+.email-prose h2 {
+  font-size: 1.5rem;
+  line-height: 1.3;
+  font-weight: 600;
+  margin-top: 1.8em;
+  letter-spacing: -0.01em;
+}
+.email-prose h3 {
+  font-size: 1.2rem;
+  line-height: 1.35;
+  font-weight: 600;
+  margin-top: 1.5em;
+  color: var(--muted-foreground);
+}
+.email-prose a {
+  color: oklch(0.8 0.13 205);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.email-prose ul {
+  list-style: disc;
+  padding-left: 1.6em;
+}
+.email-prose ol {
+  list-style: decimal;
+  padding-left: 1.6em;
+}
+.email-prose li + li {
+  margin-top: 0.35em;
+}
+.email-prose blockquote {
+  border-left: 3px solid oklch(0.72 0.19 50);
+  padding-left: 1.1em;
+  color: var(--muted-foreground);
+}
+.email-prose hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 2em 0;
+}
+.email-prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+.email-prose .email-button-block {
+  padding: 0.25em 0;
+}
+.email-prose a.email-button {
+  display: inline-block;
+  padding: 0.7em 1.5em;
+  border-radius: 8px;
+  background: #b18cff;
+  color: #0b0f14;
+  font-weight: 600;
+  font-size: 1rem;
+  text-decoration: none;
+  cursor: default;
+}
+.email-prose .ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.email-prose p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--muted-foreground);
+  opacity: 0.6;
+}

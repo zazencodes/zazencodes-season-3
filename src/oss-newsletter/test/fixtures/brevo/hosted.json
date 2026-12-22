@@ -1,0 +1,36 @@
+{
+  "lists": { "lists": [{ "id": 4, "name": "Example Weekly Test", "folderId": 1 }], "count": 1 },
+  "folders": { "folders": [{ "id": 1, "name": "Contacts" }], "count": 1 },
+  "account": { "email": "reader@example.com" },
+  "domain": { "authenticated": true, "verified": true },
+  "senders": { "senders": [{ "id": 2, "email": "sam@example.com", "name": "Sam", "active": true }] },
+  "empty": { "contacts": [], "count": 0 },
+  "changed": {
+    "contacts": [{ "email": "reader@example.com", "emailBlacklisted": true, "modifiedAt": "2026-12-15T12:01:00Z" }],
+    "count": 1
+  },
+  "complaint": { "complaints": [{ "campaignId": 1, "eventTime": "2026-12-15T12:01:00Z" }] },
+  "blocked": {
+    "contacts": [
+      {
+        "email": "reader+1@example.com",
+        "blockedAt": "2026-12-15T12:02:00Z",
+        "senderEmail": "sam@example.com",
+        "reason": { "code": "unsubscribedViaEmail", "message": "Unsubscribed via email" }
+      },
+      {
+        "email": "reader+2@example.com",
+        "blockedAt": "2026-12-15T12:03:00Z",
+        "senderEmail": null,
+        "reason": { "code": "hardBounce", "message": "Hard bounce" }
+      },
+      {
+        "email": "reader+3@example.com",
+        "blockedAt": "2026-12-15T12:04:00Z",
+        "senderEmail": null,
+        "reason": { "code": "contactFlaggedAsSpam", "message": "Spam complaint" }
+      }
+    ],
+    "count": 3
+  }
+}

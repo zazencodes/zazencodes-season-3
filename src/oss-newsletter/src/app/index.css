@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.5rem;
+  --background: oklch(0.99 0.002 260);
+  --foreground: oklch(0.145 0.012 260);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0.012 260);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0.012 260);
+  --primary: oklch(0.205 0.015 260);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.96 0.004 260);
+  --secondary-foreground: oklch(0.205 0.015 260);
+  --muted: oklch(0.96 0.004 260);
+  --muted-foreground: oklch(0.49 0.012 260);
+  --accent: oklch(0.955 0.008 275);
+  --accent-foreground: oklch(0.205 0.015 260);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.91 0.006 260);
+  --input: oklch(0.91 0.006 260);
+  --ring: oklch(0.541 0.247 293.009);
+  --sidebar: oklch(0.975 0.003 260);
+  --sidebar-foreground: oklch(0.145 0.012 260);
+  --sidebar-primary: oklch(0.541 0.247 293.009);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.945 0.01 275);
+  --sidebar-accent-foreground: oklch(0.145 0.012 260);
+  --sidebar-border: oklch(0.91 0.006 260);
+  --sidebar-ring: oklch(0.541 0.247 293.009);
+}
+
+.dark {
+  --background: oklch(0.145 0.014 258);
+  --foreground: oklch(0.955 0.005 260);
+  --card: oklch(0.185 0.016 258);
+  --card-foreground: oklch(0.955 0.005 260);
+  --popover: oklch(0.185 0.016 258);
+  --popover-foreground: oklch(0.955 0.005 260);
+  --primary: oklch(0.955 0.005 260);
+  --primary-foreground: oklch(0.145 0.014 258);
+  --secondary: oklch(0.235 0.018 258);
+  --secondary-foreground: oklch(0.955 0.005 260);
+  --muted: oklch(0.225 0.016 258);
+  --muted-foreground: oklch(0.68 0.012 260);
+  --accent: oklch(0.245 0.02 265);
+  --accent-foreground: oklch(0.955 0.005 260);
+  --destructive: oklch(0.65 0.22 25);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.69 0.18 292);
+  --sidebar: oklch(0.125 0.014 258);
+  --sidebar-foreground: oklch(0.955 0.005 260);
+  --sidebar-primary: oklch(0.69 0.18 292);
+  --sidebar-primary-foreground: oklch(0.145 0.014 258);
+  --sidebar-accent: oklch(0.21 0.02 265);
+  --sidebar-accent-foreground: oklch(0.955 0.005 260);
+  --sidebar-border: oklch(1 0 0 / 9%);
+  --sidebar-ring: oklch(0.69 0.18 292);
+}
+
+@theme inline {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "DejaVuSansM Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased font-sans;
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": 41,
+  "name": "Newsletter 1: Agents in the loop",
+  "subject": "Agents in the loop",
+  "type": "classic",
+  "status": "draft",
+  "testSent": false,
+  "header": "[DEFAULT_HEADER]",
+  "footer": "[DEFAULT_FOOTER]",
+  "sender": { "name": "Sam", "email": "sam@example.com", "id": 1 },
+  "replyTo": "sam@example.com",
+  "toField": "",
+  "htmlContent": "<!doctype html>",
+  "tag": "",
+  "inlineImageActivation": false,
+  "mirrorActive": false,
+  "recipients": { "lists": [7], "exclusionLists": [] },
+  "statistics": { "globalStats": {}, "campaignStats": [], "mirrorClick": 0, "remaining": 0, "linksStats": {}, "statsByDomain": {}, "statsByDevice": {}, "statsByBrowser": {} },
+  "createdAt": "2026-12-15T14:00:00.000Z",
+  "modifiedAt": "2026-12-15T14:00:00.000Z"
+}

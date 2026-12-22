@@ -1,0 +1,36 @@
+// The admin worker. Runs only on your own computer and is never deployed. Each
+// environment works on the hosted database of the same name, so its database
+// ids and PUBLIC_BASE_URL must match wrangler.jsonc.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "relink-mail-admin",
+  "main": "src/server/admin.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist/app",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "env": {
+    "test": {
+      "vars": {
+        "ENVIRONMENT": "test",
+        "PUBLIC_BASE_URL": "https://newsletter.example.com"
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "relink-mail-test", "database_id": "REPLACE_WITH_TEST_DATABASE_ID", "migrations_dir": "migrations", "remote": true }
+      ],
+      "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "relink-mail-images", "remote": true }]
+    },
+    "live": {
+      "vars": {
+        "ENVIRONMENT": "live",
+        "PUBLIC_BASE_URL": "https://newsletter.example.com"
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "relink-mail-live", "database_id": "REPLACE_WITH_LIVE_DATABASE_ID", "migrations_dir": "migrations", "remote": true }
+      ],
+      "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "relink-mail-images", "remote": true }]
+    }
+  }
+}

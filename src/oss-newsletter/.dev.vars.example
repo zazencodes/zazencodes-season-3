@@ -1,0 +1,2 @@
+# Copy to .dev.vars. Used by both workers when run locally.
+BREVO_API_KEY=

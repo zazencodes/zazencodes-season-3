@@ -1,0 +1,43 @@
+// The hosted worker. Always deploy with an environment: `pnpm deploy:test`
+// until launch, `pnpm deploy:live` to switch production on. Both deploy the
+// same worker to the same address; the environment decides the database, the
+// Brevo list and whether transactional email goes through Brevo's sandbox.
+//
+// Before the first deploy, replace every REPLACE_WITH_... value and
+// newsletter.example.com (see docs/setup.md).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "relink-mail",
+  "main": "src/server/hosted.ts",
+  "compatibility_date": "2026-12-01",
+  "env": {
+    "test": {
+      "name": "relink-mail",
+      "routes": [{ "pattern": "newsletter.example.com", "custom_domain": true }],
+      "triggers": { "crons": ["* * * * *"] },
+      "vars": {
+        "ENVIRONMENT": "test",
+        "PUBLIC_BASE_URL": "https://newsletter.example.com",
+        "TURNSTILE_SITE_KEY": "REPLACE_WITH_TURNSTILE_SITE_KEY"
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "relink-mail-test", "database_id": "REPLACE_WITH_TEST_DATABASE_ID", "migrations_dir": "migrations" }
+      ],
+      "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "relink-mail-images" }]
+    },
+    "live": {
+      "name": "relink-mail",
+      "routes": [{ "pattern": "newsletter.example.com", "custom_domain": true }],
+      "triggers": { "crons": ["* * * * *"] },
+      "vars": {
+        "ENVIRONMENT": "live",
+        "PUBLIC_BASE_URL": "https://newsletter.example.com",
+        "TURNSTILE_SITE_KEY": "REPLACE_WITH_TURNSTILE_SITE_KEY"
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "relink-mail-live", "database_id": "REPLACE_WITH_LIVE_DATABASE_ID", "migrations_dir": "migrations" }
+      ],
+      "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "relink-mail-images" }]
+    }
+  }
+}
