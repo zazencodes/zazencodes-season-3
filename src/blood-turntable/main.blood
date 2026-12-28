@@ -1,0 +1,318 @@
+/// A turntable you play by dropping the needle on the record.
+namespace blood_turntable
+
+extern service Deck {
+    fn load(slot: u32, samples: [f32]) -> i32 = "tt_load"
+    fn open() -> i32 = "tt_open"
+    fn choose(slot: u32) = "tt_select"
+    fn motor(on: u32) = "tt_motor"
+    fn rate(rate: f32) = "tt_rate"
+    fn drop_at(pos: f32) = "tt_drop"
+    fn lift() = "tt_lift"
+    fn hand(on: u32) = "tt_hand"
+    fn push(rad: f32) = "tt_push"
+    fn pos() -> f32 = "tt_pos"
+    fn angle() -> f32 = "tt_angle"
+    fn speed() -> f32 = "tt_speed"
+    fn level() -> f32 = "tt_level"
+}
+
+const W: f32 = 1060.0
+const H: f32 = 660.0
+const SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1u32 }
+
+// Deck geometry, in points on the plinth.
+const CX: f32 = 270.0
+const CY: f32 = 285.0
+const R_DISC: f32 = 215.0
+const R_OUT: f32 = 200.0
+const R_IN: f32 = 88.0
+const R_LABEL: f32 = 72.0
+const PX: f32 = 560.0
+const PY: f32 = 110.0
+const ARM: f32 = 310.0
+const REST: f32 = 1.60
+/// The height at which the arm is grabbed.
+const ARM_Y: f32 = 38.0
+
+@derive(Copy, Eq, Show) pub enum Arm { Rest, Held, Cueing, Down, Returning }
+@derive(Copy, Eq) pub enum Msg {
+    Tick
+    Drag { kind: ui.DragKind, x: f32, y: f32 }
+    Pick(u64)
+    Power
+    Cue
+    Speed(u64)
+    Pitch(f32)
+}
+
+@derive(Copy)
+pub struct State {
+    record: u64 = 0
+    motor: bool = false
+    speed_ix: u64 = 0
+    pitch: f32 = 0.0
+    arm: Arm = .Rest
+    theta: f32 = REST
+    grab: f32 = 0.0
+    scratching: bool = false
+    orbiting: bool = false
+    orbit: Orbit = Orbit {}
+    last_x: f32 = 0.0
+    last_y: f32 = 0.0
+    lift: f32 = 5.0
+    splash: bool = false
+    calm: u64 = 0
+    hand_a: f32 = 0.0
+    pos: f32 = 0.0
+    angle: f32 = 0.0
+    ticking: bool = false
+}
+
+fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    std.f32.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by))
+}
+
+fn needle(theta: f32) -> (f32, f32) {
+    (PX + ARM * std.f32.cos(theta), PY + ARM * std.f32.sin(theta))
+}
+
+/// The arm angle that puts the needle at `pos` (0 at the outer groove, 1 at the inner one).
+pub fn theta_at(pos: f32) -> f32 {
+    let r = R_OUT - pos * (R_OUT - R_IN)
+    let d = dist(PX, PY, CX, CY)
+    let c = (d * d + ARM * ARM - r * r) / (2.0 * d * ARM)
+    std.f32.atan2(CY - PY, CX - PX) - std.f32.acos(c)
+}
+
+/// Where along the side the needle sits, or `.None` when it is off the grooves.
+pub fn groove_at(theta: f32) -> Option<f32> {
+    let (x, y) = needle(theta)
+    let r = dist(x, y, CX, CY)
+    if r > R_DISC || r < R_IN { return .None }
+    .Some(ui.clamp01((R_OUT - r) / (R_OUT - R_IN)))
+}
+
+fn wrap(a: f32) -> f32 {
+    if a > motion.TAU * 0.5 { a - motion.TAU } else if a < -motion.TAU * 0.5 { a + motion.TAU } else { a }
+}
+
+fn near_arm(theta: f32, x: f32, y: f32) -> bool {
+    // Distance from the press to the arm, measured along and across it.
+    let dx = x - PX
+    let dy = y - PY
+    let along = dx * std.f32.cos(theta) + dy * std.f32.sin(theta)
+    let across = (dy * std.f32.cos(theta) - dx * std.f32.sin(theta)).abs()
+    along > 60.0 && along < ARM + 34.0 && across < 26.0
+}
+
+fn rate_of(s: State) -> f32 {
+    (if s.speed_ix == 0 { 1.0 } else { 1.35 }) * (1.0 + s.pitch / 100.0)
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { Deck } {
+    match msg {
+        .Tick => {
+            s.ticking = false
+            s.angle = Deck.angle()
+            let up: f32 = match s.arm { .Down => 0.0, .Rest => 5.0, _ => 20.0 }
+            s.lift += (up - s.lift) * 0.22
+            match s.arm {
+                .Down => { s.pos = Deck.pos(); s.theta = theta_at(s.pos) }
+                .Cueing => {
+                    let goal = theta_at(0.0)
+                    s.theta += (goal - s.theta) * 0.14
+                    if (goal - s.theta).abs() < 0.004 { s.arm = .Down; s.pos = 0.0; Deck.drop_at(0.0); s.splash = true }
+                }
+                .Returning => {
+                    s.theta += (REST - s.theta) * 0.14
+                    if (REST - s.theta).abs() < 0.004 { s.arm = .Rest; s.theta = REST }
+                }
+                _ => {}
+            }
+        }
+        .Drag { kind, x, y } => match kind {
+            .Start => {
+                s.last_x = x
+                s.last_y = y
+                let cam = s.orbit.camera()
+                let (ax, ay) = cam.touch(x, y, ARM_Y)
+                let (rx, ry) = cam.touch(x, y, TOP)
+                if near_arm(s.theta, ax, ay) {
+                    Deck.lift()
+                    s.arm = .Held
+                    s.grab = s.theta - std.f32.atan2(ay - PY, ax - PX)
+                } else if dist(rx, ry, CX, CY) < R_DISC {
+                    s.scratching = true
+                    s.hand_a = std.f32.atan2(ry - CY, rx - CX)
+                    Deck.hand(1u32)
+                } else {
+                    s.orbiting = true
+                }
+            }
+            .Move => {
+                let cam = s.orbit.camera()
+                if s.arm == .Held {
+                    let (ax, ay) = cam.touch(x, y, ARM_Y)
+                    let t = std.f32.atan2(ay - PY, ax - PX) + s.grab
+                    s.theta = std.num.clamp(t, REST - 0.06, theta_at(1.0))
+                } else if s.scratching {
+                    let (rx, ry) = cam.touch(x, y, TOP)
+                    let a = std.f32.atan2(ry - CY, rx - CX)
+                    Deck.push(wrap(a - s.hand_a))
+                    s.hand_a = a
+                } else if s.orbiting {
+                    s.orbit.yaw -= (x - s.last_x) * 0.006
+                    s.orbit.pitch = std.num.clamp(s.orbit.pitch + (y - s.last_y) * 0.005, 0.38, 1.5)
+                    s.last_x = x
+                    s.last_y = y
+                }
+            }
+            _ => {
+                if s.arm == .Held {
+                    if groove_at(s.theta) is .Some(p) {
+                        s.arm = .Down
+                        s.pos = p
+                        s.motor = true
+                        Deck.motor(1u32)
+                        Deck.drop_at(p)
+                        s.splash = true
+                    } else {
+                        s.arm = .Returning
+                    }
+                }
+                s.orbiting = false
+                if s.scratching { s.scratching = false; Deck.hand(0u32) }
+            }
+        }
+        .Pick(ix) => if ix != s.record {
+            s.record = ix
+            Deck.lift()
+            Deck.choose(ix.to_u32())
+            if s.arm != .Rest { s.arm = .Returning }
+        }
+        .Power => { s.motor = !s.motor; Deck.motor(if s.motor { 1u32 } else { 0u32 }) }
+        .Cue => if s.arm == .Down || s.arm == .Cueing {
+            Deck.lift()
+            s.arm = .Returning
+        } else {
+            s.arm = .Cueing
+            s.motor = true
+            Deck.motor(1u32)
+        }
+        .Speed(ix) => { s.speed_ix = ix; Deck.rate(rate_of(s)) }
+        .Pitch(p) => { s.pitch = p; Deck.rate(rate_of(s)) }
+    }
+    let moving = s.motor || s.scratching || s.arm == .Cueing || s.arm == .Returning || s.arm == .Held || Deck.speed() != 0.0
+    // Keep going for a while after everything stops, so the liquid can settle.
+    s.calm = if moving { 0 } else { s.calm + 1 }
+    if s.calm < 150 && !s.ticking { s.ticking = true; cmds.after(std.time.millis(16), .Tick) }
+    move cmds
+}
+
+fn status(s: State) -> str {
+    match s.arm {
+        .Held => if groove_at(s.theta) is .Some(_) { "Let go to drop the needle" } else { "Move over the record" }
+        .Down => if s.pos >= 1.0 { "End of side" } else if s.motor { "Playing" } else { "Stopped" }
+        .Cueing => "Cueing"
+        _ => "Drag the arm onto the record"
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 14u8, 17u8, 1.0)) })
+    let side = v.style(ui.Style { bg: .Some(ui.Color.srgb(20u8, 20u8, 24u8, 1.0)), pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD), color: .Some(sleeve(s.record).ink) })
+    let muted = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.key(ui.KeyIn.Char { ch: 32u32 }, ui.Mods {}, .Power)
+        v.col("deck", ui.Box { w: .Fixed { pt: VIEW_W }, h: .Fixed { pt: VIEW_H } }) { mut v =>
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                .Some(.Drag { kind: ev.kind, x: ev.x - ev.rect.x, y: ev.y - ev.rect.y })
+            })
+            v.image("scene", ui.Size { w: VIEW_W, h: VIEW_H }, ui.ImageId.external(SLOT))
+        }
+        v.col("side", ui.Box { h: .Fill, gap: 14.0, style: side }) { mut v =>
+            v.col("now", ui.Box { gap: 4.0 }) { mut v =>
+                v.text("title", sleeve(s.record).title, title)
+                v.text("artist", sleeve(s.record).artist, muted)
+            }
+            v.text("status", status(s), muted)
+            v.text("hint", "Drag the table to look around", muted)
+            ui.kit.progress_bar(mut v, "groove", s.pos, 0.0, .Dark)
+            v.space()
+            for i in 0..3u64 {
+                let kind: ui.kit.ButtonKind = if i == s.record { .Secondary } else { .Ghost }
+                ui.kit.button(mut v, "rec${i}", sleeve(i).title, ui.kit.ButtonStyle { kind, fill: true }, .Dark, .Pick(i))
+            }
+            v.space()
+            ui.kit.segments(mut v, "rpm", ["33 rpm", "45 rpm"], s.speed_ix, 212.0, .Dark) { i => Msg.Speed(i) }
+            v.text("pitch_label", "Pitch ${std.f32.round(s.pitch).to_i64()}%", muted)
+            ui.kit.slider(mut v, "pitch", "Pitch", s.pitch, ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 1.0, width: 212.0 }, .Dark) { p => Msg.Pitch(p) }
+            let down = s.arm == .Down || s.arm == .Cueing
+            ui.kit.button(mut v, "cue", if down { "Lift needle" } else { "Drop needle" }, ui.kit.ButtonStyle { kind: .Primary, size: .Lg, fill: true }, .Dark, .Cue)
+            ui.kit.button(mut v, "power", if s.motor { "Stop platter" } else { "Start platter" }, ui.kit.ButtonStyle { size: .Lg, fill: true }, .Dark, .Power)
+        }
+    }
+}
+
+fn pose(s: State) -> Pose {
+    // The arm creeps inwards while it plays; steps this small are invisible and let still pixels rest.
+    let theta = std.f32.round(s.theta * 2000.0) / 2000.0
+    Pose { record: s.record, angle: s.angle, theta, lift: s.lift, motor: s.motor, orbit: s.orbit, orbiting: s.orbiting }
+}
+
+/// The needle in the record's spinning frame, and what the deck is doing to the liquid.
+fn stir(s: State) -> Stir needs { Deck } {
+    let (x, y) = needle(s.theta)
+    let c = std.f32.cos(s.angle)
+    let n = std.f32.sin(s.angle)
+    let dx = x - CX
+    let dy = y - CY
+    Stir { speed: Deck.speed(), level: Deck.level(), down: s.arm == .Down, splash: s.splash, nx: dx * c + dy * n, ny: dy * c - dx * n }
+}
+
+fn run() -> u8 needs { ui.WindowHost, Deck, std.tasks.Tasks } {
+    let sh = ui.Window.open(W, H, "Turntable", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let w = ui.Scene.open<Msg>(64, W, H)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText {}
+    let s = State {}
+    let stage = Stage.new()
+    let liquid = Liquid.pour()
+    let shown: Option<Pose> = .None
+    let turn = s.calm
+    let open = true
+    while open {
+        let now = pose(s)
+        let fresh = match shown { .Some(p) => p != now, .None => true }
+        if fresh || s.calm != turn {
+            liquid.step(stir(s))
+            liquid.surface()
+            s.splash = false
+            stage.render(now, liquid.wet)
+            if !sh.upload_external(SLOT, stage.bytes, PW, PH, ui.PixelOrder.Bgra8) { return 5u8 }
+            shown = .Some(now)
+            turn = s.calm
+        }
+        let kind = w.step_with(s, mut sh, text, draw)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+        open = sh.poll_inputs_with(16u64, mut into, mut w, mut s, text, draw, { mut s, move msg, move cmds => on(mut s, move msg, move cmds) })
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Deck, std.tasks.PoolTasks } {
+        for i in 0..3u64 {
+            let rec = render_record(i)
+            if Deck.load(i.to_u32(), rec.samples.view_of()) != 0 { return 3u8 }
+        }
+        if Deck.open() != 0 { return 4u8 }
+        run()
+    }
+}

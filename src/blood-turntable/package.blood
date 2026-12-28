@@ -1,0 +1,19 @@
+Package {
+    name: "blood_turntable"
+    version: "0.1.0"
+    entry: "blood_turntable.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.tokens", source: .Blood },
+        Dep { name: "motion", source: .Blood },
+        Dep { name: "audio", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: ["tt_*"]
+        macos: Link {
+            c_sources: ["deck_audio.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            frameworks: ["AudioToolbox"]
+        }
+    }
+}

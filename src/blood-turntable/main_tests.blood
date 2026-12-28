@@ -1,0 +1,71 @@
+namespace blood_turntable
+
+test "the needle lands where the arm angle says it does" {
+    for i in 0..=10u64 {
+        let p = i.to_f32() / 10.0
+        let .Some(got) = groove_at(theta_at(p.min(0.999))) else { assert false; return }
+        assert (got - p).abs() < 0.01
+    }
+}
+
+test "the arm rest is off the record" {
+    assert groove_at(REST).is_none()
+}
+
+test "every record renders to audible, finite stereo" {
+    for i in 0..3u64 {
+        let rec = render_record(i)
+        let peak: f32 = 0.0
+        for x in rec.samples { if x.abs() > peak { peak = x.abs() } }
+        assert rec.all_finite()
+        assert peak > 0.2 && peak <= 1.0
+    }
+}
+
+fn drag(mut s: State, kind: ui.DragKind, theta: f32) needs { Deck } {
+    // Press where that part of the arm appears on screen.
+    let (nx, ny) = needle(theta)
+    let (x, y) = s.orbit.camera().project(V3 { x: nx, y: ARM_Y, z: ny })
+    let _ = on(mut s, .Drag { kind, x, y }, ui.Cmds.new<Msg>())
+}
+
+test "dragging the arm onto the record plays it, and dragging it off stops it" {
+    provide { Deck } {
+        let s = State {}
+        drag(mut s, .Start, REST)
+        assert s.arm == .Held
+        drag(mut s, .Move, theta_at(0.4))
+        assert s.arm == .Held && !s.motor
+        drag(mut s, .End, theta_at(0.4))
+        assert s.arm == .Down && s.motor
+        assert (s.pos - 0.4).abs() < 0.01
+
+        drag(mut s, .Start, s.theta)
+        drag(mut s, .Move, REST)
+        drag(mut s, .End, REST)
+        assert s.arm == .Returning
+    }
+}
+
+test "the camera finds the deck point under the pointer" {
+    let cam = Orbit { yaw: 0.7, pitch: 0.6 }.camera()
+    let (x, y) = cam.project(V3 { x: 120.0, y: TOP, z: 400.0 })
+    let (gx, gz) = cam.touch(x, y, TOP)
+    assert (gx - 120.0).abs() < 0.1 && (gz - 400.0).abs() < 0.1
+}
+
+test "the liquid stays in the grooves through splashes and scratching" {
+    let q = Liquid.pour()
+    for i in 0..400u64 {
+        let speed: f32 = if i % 40 < 20 { 3.0 } else { -3.0 }
+        q.step(Stir { speed, level: if i % 30 == 0 { 0.6 } else { 0.1 }, down: true, splash: i % 50 == 0, nx: 150.0, ny: 10.0 })
+    }
+    q.surface()
+    for p in q.drops {
+        let r = dist(p.x, p.y, MID, MID)
+        assert std.f32.is_finite(r) && r > 90.0 && r < 198.0
+    }
+    let wet: u64 = 0
+    for w in q.wet { if w.a > 0.1 { wet += 1 } }
+    assert wet > 2000
+}

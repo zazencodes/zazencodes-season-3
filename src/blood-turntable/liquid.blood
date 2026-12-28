@@ -1,0 +1,244 @@
+/// The liquid in the grooves: a particle fluid simulated in the record's own spinning frame.
+/// The solver (double-density relaxation, then a relaxed height field) is adapted from the fluid demo
+/// on blood-lang.org, Copyright (c) 2026 Anomaly, MIT License (see LICENSE-blood).
+namespace blood_turntable
+
+const DROPS: u64 = 1100u64
+const REACH: f32 = 11.5
+const MID: f32 = 215.0
+const CELLS: u64 = 40u64
+/// The surface lattice covers the record at 2 points a cell.
+pub const LAT: u64 = 216u64
+const LAT_N: u64 = 46656u64
+
+@derive(Copy)
+struct Drop { x: f32, y: f32, vx: f32, vy: f32, p: f32, near: f32, ax: f32, ay: f32, next: u32 }
+
+/// One lattice point of the surface: its normal (`ny` is up) and how wet it is.
+@derive(Copy)
+pub struct Wet { nx: f32, ny: f32, nz: f32, a: f32 }
+
+pub struct Liquid { drops: Vec<Drop>, field: Vec<f32>, wet: Vec<Wet>, time: f32, speed: f32, level: f32 }
+
+/// What the deck does to the liquid in one frame. The needle is in record coordinates.
+@derive(Copy)
+pub struct Stir { speed: f32, level: f32, down: bool, splash: bool, nx: f32, ny: f32 }
+
+pub fn Liquid.pour() -> Liquid {
+    let drops: Vec<Drop> = []
+    for i in 0..DROPS {
+        // Nine beads of different sizes around the grooves.
+        let k = (i * 9 / DROPS).to_f32()
+        let a = k * 0.698 + 0.2 * std.f32.sin(k * 5.0)
+        let ring = 145.0 + 26.0 * std.f32.sin(k * 2.7)
+        let spin = i.to_f32() * 2.3999632
+        let r = 34.0 * std.f32.sqrt((i % (DROPS / 9 + 1)).to_f32() / (DROPS / 9 + 1).to_f32())
+        drops.push(Drop {
+            x: MID + ring * std.f32.cos(a) + r * std.f32.cos(spin)
+            y: MID + ring * std.f32.sin(a) + r * std.f32.sin(spin)
+            vx: 0.0, vy: 0.0, p: 0.0, near: 0.0, ax: 0.0, ay: 0.0, next: 0u32
+        })
+    }
+    let q = Liquid {
+        drops, field: Vec.filled<f32>(3 * LAT_N, 0.0)
+        wet: Vec.filled<Wet>(LAT_N, Wet { nx: 0.0, ny: 1.0, nz: 0.0, a: 0.0 })
+        time: 0.0, speed: 0.0, level: 0.0
+    }
+    for _k in 0..90u64 { q.step(Stir { speed: 0.6, level: 0.05, down: false, splash: false, nx: 0.0, ny: 0.0 }) }
+    q.surface()
+    q
+}
+
+fn cell(p: Drop) -> u64 { 1 + CELLS + (p.x / REACH).to_u64() + CELLS * (p.y / REACH).to_u64() }
+
+fn relax_pressure(mut drops: [Drop]) {
+    let heads: [u32; 1640] = [0u32; 1640]
+    for i in 0..drops.len() {
+        let at = cell(drops[i])
+        drops[i].next = heads[at]
+        heads[at] = i.to_u32() + 1u32
+    }
+    let r2 = REACH * REACH
+    for i in 0..drops.len() {
+        let p = drops[i]
+        let density: f32 = 0.0
+        let near: f32 = 0.0
+        let start = cell(p) - CELLS - 1
+        for row in 0..3u64 {
+            for col in 0..3u64 {
+                let slot = heads[start + CELLS * row + col]
+                while slot != 0u32 {
+                    let o = drops[slot.to_u64() - 1]
+                    let dx = p.x - o.x
+                    let dy = p.y - o.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < r2 && d2 > 0.00001 {
+                        let q = 1.0 - std.f32.sqrt(d2) / REACH
+                        density += q * q
+                        near += q * q * q
+                    }
+                    slot = o.next
+                }
+            }
+        }
+        drops[i].p = (density - 2.68) * 0.35
+        drops[i].near = near * 0.46
+    }
+    for i in 0..drops.len() {
+        let p = drops[i]
+        let ax: f32 = 0.0
+        let ay: f32 = 0.0
+        let start = cell(p) - CELLS - 1
+        for row in 0..3u64 {
+            for col in 0..3u64 {
+                let slot = heads[start + CELLS * row + col]
+                while slot != 0u32 {
+                    let o = drops[slot.to_u64() - 1]
+                    let dx = p.x - o.x
+                    let dy = p.y - o.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < r2 && d2 > 0.00001 {
+                        let d = std.f32.sqrt(d2)
+                        let q = 1.0 - d / REACH
+                        let push = q * (p.p + o.p + q * (p.near + o.near)) / d
+                        let mix = 0.16 * q * q
+                        ax += dx * push + (o.vx - p.vx) * mix
+                        ay += dy * push + (o.vy - p.vy) * mix
+                    }
+                    slot = o.next
+                }
+            }
+        }
+        drops[i].ax = ax
+        drops[i].ay = ay
+    }
+}
+
+/// Moves the liquid by one frame.
+pub fn Liquid.step(mut q: Liquid, s: Stir) {
+    relax_pressure(mut q.drops)
+    let stir = 0.25 + s.speed.abs() * 0.5 + s.level * 2.5
+    q.time += 0.012 * stir
+    let t = q.time
+    // The record turns 0.058 rad a frame at 33 rpm; the liquid lags when that changes.
+    let lag = std.num.clamp((q.speed - s.speed) * 0.058, -0.02, 0.02)
+    let beat = std.num.clamp((s.level - q.level) * 14.0, 0.0, 1.4)
+    q.speed = s.speed
+    q.level = s.level
+    let flow = std.num.clamp(s.speed * 5.0, -5.0, 5.0)
+    let nr = std.f32.sqrt(s.nx * s.nx + s.ny * s.ny) + 0.001
+    for p in mut q.drops {
+        let x = p.x - MID
+        let y = p.y - MID
+        let r = std.f32.sqrt(x * x + y * y) + 0.001
+        let ux = x / r
+        let uy = y / r
+        let tide = std.f32.sin(0.021 * y + t * 1.9 + x * 0.011)
+        let eddy = std.f32.sin(0.026 * x - t * 2.3 + y * 0.013)
+        let lobe = std.f32.sin(4.0 * std.f32.atan2(y, x) + t * 3.0)
+        let hold = (145.0 - r) * 0.0004 + (std.num.clamp(r, 102.0, 188.0) - r) * 0.03
+        let ax = p.ax + 0.045 * stir * tide + ux * (hold + beat * lobe * 0.35) - uy * lag * r * 0.35
+        let ay = p.ay + 0.045 * stir * eddy + uy * (hold + beat * lobe * 0.35) + ux * lag * r * 0.35
+        if s.down || s.splash {
+            let dx = x - s.nx
+            let dy = y - s.ny
+            let d2 = dx * dx + dy * dy
+            if s.down && d2 < 900.0 {
+                // The needle ploughs backwards through the turning liquid.
+                let near = 1.0 - d2 / 900.0
+                let d = std.f32.sqrt(d2) + 1.0
+                ax += dx / d * near * 0.9 + s.ny / nr * flow * near * 0.10
+                ay += dy / d * near * 0.9 - s.nx / nr * flow * near * 0.10
+            }
+            if s.splash && d2 < 8100.0 {
+                let near = 1.0 - d2 / 8100.0
+                let push = 6.0 * near * near / std.f32.sqrt(d2 + 60.0)
+                ax += dx * push
+                ay += dy * push
+            }
+        }
+        let vx = p.vx + ax - p.vx * 0.03
+        let vy = p.vy + ay - p.vy * 0.03
+        let slow = 1.0 / std.f32.sqrt(1.0 + (vx * vx + vy * vy) * 0.01)
+        p.vx = vx * slow
+        p.vy = vy * slow
+        let gx = x + p.vx
+        let gy = y + p.vy
+        let gr = std.f32.sqrt(gx * gx + gy * gy) + 0.001
+        let k = std.num.clamp(gr, 91.0, 197.0) / gr
+        p.x = MID + gx * k
+        p.y = MID + gy * k
+    }
+}
+
+fn relax_surface(mut field: [f32], src: u64, dst: u64, stride: u64) {
+    let quarter = std.simd.f32x4.splat(0.25)
+    let lift = std.simd.f32x4.splat((stride * stride).to_f32())
+    let dy = LAT * stride
+    let i = dy
+    while i < LAT_N - dy {
+        let at = src + i
+        let v = std.simd.f32x4.load_slice(field, at - dy) + std.simd.f32x4.load_slice(field, at + dy)
+        let h = std.simd.f32x4.load_slice(field, at - stride) + std.simd.f32x4.load_slice(field, at + stride)
+        let mass = std.simd.f32x4.load_slice(field, i)
+        std.simd.f32x4.store_slice(((h + v) * quarter + lift) * mass, mut field, dst + i)
+        i += 4
+    }
+}
+
+/// Turns the drops into a smooth domed surface.
+pub fn Liquid.surface(mut q: Liquid) {
+    for i in 0..q.field.len() { q.field[i] = 0.0 }
+    let radius: f32 = 7.0
+    let inv = 1.0 / (radius * radius)
+    for p in q.drops {
+        let x = p.x * 0.5
+        let y = p.y * 0.5
+        for j in (y - radius).to_u64()..=(y + radius).to_u64() {
+            let row = 1.0 - (j.to_f32() - y) * (j.to_f32() - y) * inv
+            for i in (x - radius).to_u64()..=(x + radius).to_u64() {
+                let w = row - (i.to_f32() - x) * (i.to_f32() - x) * inv
+                if w > 0.0 { q.field[j * LAT + i] += w * w * w }
+            }
+        }
+    }
+    for i in 0..LAT_N { q.field[i] = std.num.clamp((q.field[i] - 0.5) * 0.25, 0.0, 1.0) }
+    let strides: [u64; 13] = [12, 12, 10, 8, 8, 6, 5, 4, 3, 2, 2, 1, 1]
+    for s in strides {
+        relax_surface(mut q.field, LAT_N, LAT_N * 2, s)
+        relax_surface(mut q.field, LAT_N * 2, LAT_N, s)
+    }
+    for i in LAT..(LAT_N - LAT) {
+        let j = i + LAT_N
+        let x = q.field[j - 1] - q.field[j + 1]
+        let y = q.field[j - LAT] - q.field[j + LAT]
+        let z = 4.0 * std.f32.sqrt(q.field[j])
+        let k = 1.0 / std.f32.sqrt(x * x + y * y + z * z + 0.0001)
+        q.wet[i] = Wet { nx: x * k, ny: z * k, nz: y * k, a: q.field[i] }
+    }
+}
+
+/// The surface at record coordinates `x`, `y` (0, 0 is the spindle), blended between lattice points.
+@inline
+pub fn wet_at(wet: [Wet], x: f32, y: f32) -> Wet {
+    let u = std.num.clamp((x + MID) * 0.5, 1.0, 213.0)
+    let v = std.num.clamp((y + MID) * 0.5, 1.0, 213.0)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let fx = u - i.to_f32()
+    let fy = v - j.to_f32()
+    let a = wet[j * LAT + i]
+    let b = wet[j * LAT + i + 1]
+    let c = wet[j * LAT + LAT + i]
+    let d = wet[j * LAT + LAT + i + 1]
+    let wa = (1.0 - fx) * (1.0 - fy)
+    let wb = fx * (1.0 - fy)
+    let wc = (1.0 - fx) * fy
+    let wd = fx * fy
+    Wet {
+        nx: a.nx * wa + b.nx * wb + c.nx * wc + d.nx * wd
+        ny: a.ny * wa + b.ny * wb + c.ny * wc + d.ny * wd
+        nz: a.nz * wa + b.nz * wb + c.nz * wc + d.nz * wd
+        a: a.a * wa + b.a * wb + c.a * wc + d.a * wd
+    }
+}

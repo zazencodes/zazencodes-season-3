@@ -1,0 +1,326 @@
+/// Original 16-bar sides, synthesized directly into circular stereo buffers.
+namespace blood_turntable
+
+pub struct Sleeve { title: str, artist: str, ink: ui.Color, dark: ui.Color }
+
+pub fn sleeve(ix: u64) -> Sleeve {
+    match ix {
+        0 => Sleeve { title: "Night Bus", artist: "Lo-fi, 82 bpm", ink: ui.Color.srgb(226u8, 104u8, 62u8, 1.0), dark: ui.Color.srgb(92u8, 34u8, 22u8, 1.0) }
+        1 => Sleeve { title: "Coin Op", artist: "Chiptune, 126 bpm", ink: ui.Color.srgb(74u8, 176u8, 160u8, 1.0), dark: ui.Color.srgb(18u8, 66u8, 62u8, 1.0) }
+        _ => Sleeve { title: "Low Tide", artist: "Dub, 104 bpm", ink: ui.Color.srgb(232u8, 184u8, 84u8, 1.0), dark: ui.Color.srgb(96u8, 66u8, 18u8, 1.0) }
+    }
+}
+
+@derive(Copy)
+priv enum Voice { Tines, Bell, Pulse, Arp, Organ, Reed, Bass, Triangle, Kick, Snare, ChipSnare, Rim, Hat }
+
+priv struct Side {
+    mix: audio.Buffer
+    step: f32
+    swing: f32
+}
+
+priv fn side(bpm: f32, swing: f32) -> Side {
+    let step = audio.SR_F32 * 15.0 / bpm
+    Side { mix: audio.Buffer.silent(audio.SR, (256.0 * step + 0.5).to_u64()), step, swing }
+}
+
+// Times are sixteenths. Offset odd subdivisions only, so the backbeat stays put.
+priv fn hit(mut s: Side, voice: Voice, at: u64, pitch: f32, steps: f32, level: f32, pan: f32, late_ms: f32) {
+    let tick = at.to_f32() + (at % 2).to_f32() * s.swing
+    let start = (tick * s.step + late_ms * 48.0).to_u64()
+    let frames = s.mix.frames()
+    let count = (steps * s.step).to_u64()
+    // Attack and release in ms, amplitude decay time in seconds.
+    let (attack, release, decay): (f32, f32, f32) = match voice {
+        .Tines => (9.0, 180.0, 0.89)
+        .Bell => (5.0, 130.0, 0.48)
+        .Organ => (3.0, 54.0, 0.14)
+        .Reed => (32.0, 85.0, 1.3)
+        .Pulse => (4.0, 24.0, 0.65)
+        .Arp => (2.0, 27.0, 0.095)
+        .Bass => (8.0, 46.0, 1.2)
+        .Triangle => (3.0, 18.0, 0.45)
+        .Kick => (1.4, 40.0, 0.088)
+        .ChipSnare => (0.7, 24.0, 0.041)
+        .Snare => (1.0, 35.0, 0.061)
+        .Rim => (0.6, 24.0, 0.035)
+        .Hat => (1.0, 22.0, 0.033 * steps)
+    }
+    let fall = audio.fast_exp(-1.0 / (audio.SR_F32 * decay))
+    let hz = audio.midi_to_hz(pitch)
+    let phase: f32 = 0.0
+    let env: f32 = 1.0
+    let snap: f32 = 1.0
+    let low: f32 = 0.0
+    let filtered: f32 = 0.0
+    let high: f32 = 0.0
+    let seed = start
+    let j = start % frames
+    for i in 0..count {
+        let t = i.to_f32() / audio.SR_F32
+        let p = phase
+        let a = audio.fast_sin01(p)
+        let x = match voice {
+            .Tines => audio.fast_sin01(p + 0.085 * env * env * audio.fast_sin01(2.0 * p + 0.7 * t))
+                + 0.21 * audio.fast_sin01(p + 0.94 * t)
+            .Bell => audio.fast_sin01(p + 0.14 * env * env * audio.fast_sin01(3.0 * p + 1.6 * t))
+                + 0.22 * env * audio.fast_sin01(p * 2.0)
+            // Truncated pulse and triangle series keep the treble bounded at 45 rpm.
+            .Pulse => a + 0.46 * audio.fast_sin01(p * 2.0) + 0.19 * audio.fast_sin01(p * 4.0)
+                + 0.13 * audio.fast_sin01(p * 5.0) + 0.09 * audio.fast_sin01(p * 7.0)
+            .Arp => a + 0.31 * audio.fast_sin01(p * 3.0) + 0.15 * audio.fast_sin01(p * 5.0)
+            .Triangle => a + 0.18 * audio.fast_sin01(p * 2.0) - 0.111 * audio.fast_sin01(p * 3.0) + 0.04 * audio.fast_sin01(p * 5.0)
+            .Organ => a + 0.54 * audio.fast_sin01(p * 2.0 + 1.1 * t) + 0.36 * audio.fast_sin01(p * 3.0)
+                + 0.22 * env * audio.fast_sin01(p * 6.0)
+            .Reed => a + 0.4 * audio.fast_sin01(p * 2.0) + 0.21 * audio.fast_sin01(p * 3.0)
+            .Bass => a + (0.31 + 0.23 * snap) * audio.fast_sin01(p * 2.0) + 0.15 * env * audio.fast_sin01(p * 3.0)
+            _ => {
+                let n = audio.rng_bipolar(mut seed)
+                low += 0.19 * (n - low)
+                filtered += 0.59 * (n - filtered)
+                high += 0.64 * (filtered - high)
+                match voice {
+                    .Kick => a + 0.17 * snap * low
+                    .ChipSnare => 0.32 * a + high
+                    .Snare => 0.56 * env * a + 0.95 * (high - 0.65 * low)
+                    .Rim => 0.62 * a + 0.37 * audio.fast_sin01(2.0 * p + 83.0 * t) + 0.7 * high
+                    _ => high - low
+                }
+            }
+        }
+        let bend = match voice {
+            .Kick => 163.0 * snap
+            .Snare => 94.0 * snap
+            .Reed | .Pulse => hz * 0.004 * t.min(0.24) * 4.0 * audio.fast_sin01(5.3 * t)
+            _ => 0.0
+        }
+        phase = audio.wrap01(p + (hz + bend) / audio.SR_F32)
+        let fade = (i.to_f32() / (48.0 * attack)).min(1.0).min((count - i).to_f32() / (48.0 * release))
+        let y = x * level * env * fade
+        s.mix.samples[2 * j] += y * (1.0 - pan)
+        s.mix.samples[2 * j + 1] += y * (1.0 + pan)
+        j += 1
+        if j == frames { j = 0 }
+        env *= fall
+        snap *= 0.9985
+    }
+}
+
+// Feed taps from the unprocessed harmony and lead only. Each successive echo
+// crosses the stereo field and loses more highs. Prime filters across the seam.
+priv fn space(mut s: Side, wet: f32, repeats: u64) {
+    let frames = s.mix.frames()
+    let dry = s.mix.samples.clone()
+    let gain = wet
+    for tap in 0..(repeats + 2) {
+        let delay = match tap {
+            0 => 901u64
+            1 => 1693u64
+            _ => (3.0 * s.step * (tap - 1).to_f32()).to_u64()
+        }
+        let alpha = 0.5 / (1.0 + 0.35 * tap.to_f32())
+        let left = tap % 2 == 0
+        let z: f32 = 0.0
+        for k in 0..(frames + 128) {
+            let j = (frames + k - 128 - delay) % frames
+            z += alpha * (0.5 * (dry[j * 2] + dry[j * 2 + 1]) - z)
+            if k >= 128 {
+                let i = (k - 128) * 2
+                let send = z * (if tap < 2 { 0.16 } else { gain })
+                s.mix.samples[i] += send * (if left { 1.0 } else { 0.23 })
+                s.mix.samples[i + 1] += send * (if left { 0.23 } else { 1.0 })
+            }
+        }
+        if tap >= 2 { gain *= 0.56 }
+    }
+}
+
+// Each phrase lists (sixteenth, MIDI note, length).
+priv fn line(mut s: Side, v: Voice, bar: u64, notes: [(u64, f32, f32)], gain: f32, pan: f32) {
+    for (pos, note, len) in notes {
+        let accent: f32 = if len <= 1.0 { 0.79 } else { 1.0 }
+        hit(mut s, v, bar * 16 + pos, note, len, gain * accent, pan, 0.0)
+    }
+}
+
+priv fn drums(mut s: Side, bar: u64, v: Voice, pattern: str, volume: f32) {
+    let (pitch, length, pan, lag): (f32, f32, f32, f32) = match v {
+        .Kick => (32.0, 2.4, 0.0, 0.0)
+        .Snare => (53.0, 1.9, -0.09, 8.0)
+        .ChipSnare => (58.0, 1.0, -0.09, 0.0)
+        .Rim => (76.0, 1.2, 0.14, 12.0)
+        _ => (0.0, 0.83, 0.27, 3.0)
+    }
+    for i in 0..pattern.len() {
+        let vel: f32 = match pattern.byte(i) {
+            'X' => 1.0
+            'x' => 0.71
+            'o' => 0.39
+            _ => 0.0
+        }
+        if vel > 0.0 {
+            hit(mut s, v, bar * 16 + i, pitch, length, volume * vel, pan, lag)
+        }
+    }
+}
+
+priv fn master(mut s: Side, drive: f32) {
+    for sample in mut s.mix.samples {
+        sample = 0.90 * audio.tanh7(sample * drive)
+    }
+}
+
+priv fn night_bus() -> audio.Buffer {
+    let s = side(82.0, 0.16)
+    // Fmaj9 Em7 Dm9 Am9 | Bbmaj9 Am7 Gm9 C13. Bass supplies roots.
+    let keys: [[f32; 4]; 8] = [
+        [57.0, 60.0, 64.0, 67.0], [55.0, 59.0, 62.0, 64.0], [53.0, 57.0, 60.0, 64.0], [55.0, 59.0, 60.0, 64.0],
+        [57.0, 60.0, 62.0, 65.0], [55.0, 57.0, 60.0, 64.0], [53.0, 57.0, 58.0, 62.0], [52.0, 57.0, 58.0, 62.0]
+    ]
+    for b in 0..16u64 {
+        let t = b * 16
+        for i in 0..4u64 {
+            let pan = (i.to_f32() - 1.5) * 0.35
+            hit(mut s, .Tines, t, keys[b % 8][i], 9.4, 0.094, pan, 8.0 * i.to_f32())
+            if b % 4 != 3 {
+                hit(mut s, .Tines, t + (if b % 2 == 0 { 10 } else { 11 }), keys[b % 8][i], 4.6, 0.052, pan, 5.0 * i.to_f32())
+            }
+        }
+        let phrase: Vec<(u64, f32, f32)> = match b {
+            0 | 8 => [(2, 72.0, 2.0), (5, 76.0, 1.0), (6, 79.0, 4.0), (11, 76.0, 2.0), (14, 72.0, 2.0)]
+            1 => [(0, 71.0, 5.0), (7, 67.0, 2.0), (10, 64.0, 5.0)]
+            2 | 10 => [(2, 69.0, 2.0), (5, 72.0, 1.0), (6, 76.0, 4.0), (11, 72.0, 2.0), (14, 69.0, 2.0)]
+            3 => [(0, 67.0, 5.0), (6, 64.0, 3.0), (12, 67.0, 2.0), (14, 69.0, 2.0)]
+            4 => [(0, 70.0, 3.0), (3, 72.0, 2.0), (6, 77.0, 5.0), (12, 74.0, 3.0)]
+            5 => [(2, 76.0, 3.0), (6, 72.0, 3.0), (10, 69.0, 5.0)]
+            6 | 14 => [(1, 67.0, 2.0), (4, 69.0, 2.0), (6, 70.0, 3.0), (10, 74.0, 4.0)]
+            7 => [(0, 72.0, 5.0), (6, 70.0, 2.0), (8, 69.0, 3.0), (14, 67.0, 2.0)]
+            9 => [(0, 71.0, 3.0), (4, 74.0, 2.0), (7, 79.0, 3.0), (11, 83.0, 2.0), (14, 79.0, 2.0)]
+            11 => [(0, 71.0, 3.0), (4, 72.0, 4.0), (10, 76.0, 3.0), (14, 79.0, 2.0)]
+            12 => [(0, 81.0, 5.0), (6, 77.0, 3.0), (10, 74.0, 2.0), (13, 72.0, 2.0)]
+            13 => [(0, 72.0, 4.0), (6, 69.0, 3.0), (11, 67.0, 4.0)]
+            _ => [(0, 76.0, 4.0), (5, 74.0, 2.0), (8, 70.0, 4.0)]
+        }
+        line(mut s, .Bell, b, phrase, 0.166, -0.10)
+    }
+    space(mut s, 0.18, 3)
+    let roots: [f32; 8] = [41.0, 40.0, 38.0, 33.0, 34.0, 33.0, 31.0, 36.0]
+    let pickups: [f32; 8] = [43.0, 40.0, 36.0, 33.0, 36.0, 33.0, 38.0, 40.0]
+    for b in 0..16u64 {
+        let r = roots[b % 8]
+        line(mut s, .Bass, b, [(0, r, 5.6), (6, r + 7.0, 1.5), (9, r, 4.2), (14, pickups[b % 8], 1.6)], 0.177, 0.0)
+        drums(mut s, b, .Kick, if b % 2 == 0 { "X.....x..X...o.." } else { "X..o....X.x....." }, 0.39)
+        drums(mut s, b, .Snare, if b % 4 == 3 { "....X..o....X.ox" } else { "....X.......X..." }, 0.255)
+        drums(mut s, b, .Rim, "....x.......x...", 0.099)
+        if b != 11 { drums(mut s, b, .Hat, "x.X.o.Xox.X.x.Xo", 0.146) }
+    }
+    master(mut s, 1.02)
+    s.mix
+}
+
+priv fn coin_op() -> audio.Buffer {
+    let s = side(126.0, 0.0)
+    // Bm G D A | Em G Bm A, with a higher answer on the return.
+    let triads: [[f32; 3]; 8] = [
+        [59.0, 62.0, 66.0], [55.0, 59.0, 62.0], [57.0, 62.0, 66.0], [57.0, 61.0, 64.0],
+        [55.0, 59.0, 64.0], [55.0, 59.0, 62.0], [54.0, 59.0, 62.0], [57.0, 61.0, 64.0]
+    ]
+    for b in 0..16u64 {
+        let phrase: Vec<(u64, f32, f32)> = match b {
+            0 | 8 => [(0, 71.0, 1.0), (2, 74.0, 1.0), (3, 78.0, 3.0), (7, 76.0, 1.0), (8, 74.0, 2.0), (11, 71.0, 3.0)]
+            1 => [(0, 67.0, 2.0), (3, 71.0, 2.0), (6, 74.0, 5.0), (12, 71.0, 1.0), (14, 69.0, 1.0)]
+            2 | 10 => [(0, 69.0, 1.0), (2, 74.0, 1.0), (3, 78.0, 3.0), (7, 76.0, 1.0), (8, 74.0, 2.0), (11, 81.0, 3.0)]
+            3 => [(0, 76.0, 4.0), (6, 73.0, 2.0), (9, 69.0, 3.0), (14, 66.0, 2.0)]
+            4 => [(0, 67.0, 3.0), (4, 71.0, 3.0), (8, 76.0, 3.0), (12, 78.0, 2.0)]
+            5 => [(0, 79.0, 5.0), (6, 78.0, 1.0), (8, 74.0, 2.0), (11, 71.0, 3.0)]
+            6 => [(0, 74.0, 1.0), (2, 71.0, 1.0), (3, 66.0, 3.0), (8, 71.0, 2.0), (12, 74.0, 2.0)]
+            7 => [(0, 73.0, 4.0), (6, 69.0, 2.0), (8, 76.0, 2.0), (11, 73.0, 2.0), (14, 69.0, 1.0)]
+            9 => [(0, 67.0, 2.0), (3, 71.0, 2.0), (6, 74.0, 3.0), (10, 79.0, 2.0), (13, 78.0, 2.0)]
+            11 => [(0, 76.0, 3.0), (4, 73.0, 2.0), (7, 76.0, 2.0), (10, 81.0, 3.0), (14, 78.0, 1.0)]
+            12 => [(0, 79.0, 3.0), (4, 76.0, 2.0), (7, 71.0, 2.0), (10, 76.0, 4.0)]
+            13 => [(0, 74.0, 2.0), (3, 79.0, 2.0), (6, 83.0, 4.0), (11, 81.0, 1.0), (12, 79.0, 3.0)]
+            14 => [(0, 78.0, 3.0), (4, 74.0, 2.0), (7, 71.0, 3.0), (11, 74.0, 2.0), (14, 78.0, 1.0)]
+            _ => [(0, 76.0, 3.0), (4, 73.0, 2.0), (7, 69.0, 4.0), (12, 64.0, 1.0), (13, 66.0, 1.0), (14, 69.0, 1.0)]
+        }
+        line(mut s, .Pulse, b, phrase, 0.146, -0.08)
+        let order: [u64; 4] = [0, 1, 2, 1]
+        for i in 0..16u64 {
+            if b == 15 && i >= 8 { break }
+            if b < 8 && i % 2 == 0 { continue }
+            let note = triads[b % 8][order[i % 4]]
+            hit(mut s, .Arp, 16 * b + i, note, 0.94, 0.087, if i % 4 < 2 { -0.72 } else { 0.72 }, 0.0)
+        }
+    }
+    space(mut s, 0.15, 2)
+    let roots: [f32; 8] = [35.0, 31.0, 38.0, 33.0, 40.0, 31.0, 35.0, 33.0]
+    for b in 0..16u64 {
+        let r = roots[b % 8]
+        line(mut s, .Triangle, b, [(0, r, 2.7), (3, r + 12.0, 0.9), (4, r, 1.6), (6, r + 7.0, 1.6),
+            (8, r, 2.6), (11, r + 12.0, 1.6), (14, r + 7.0, 1.5)], 0.194, 0.0)
+        drums(mut s, b, .Kick, if b % 4 == 3 { "X.....x.X..x...." } else { "X...x...X...x..." }, 0.32)
+        drums(mut s, b, .ChipSnare, if b % 4 == 3 { "....X.......X.xx" } else { "....X.......X..." }, 0.255)
+        drums(mut s, b, .Hat, "o.X.o.X.o.X.o.Xx", 0.159)
+    }
+    master(mut s, 0.99)
+    s.mix
+}
+
+priv fn low_tide() -> audio.Buffer {
+    let s = side(104.0, 0.08)
+    // Am7 G6 Fmaj7 Em7 | Dm7 Am7 Fmaj7 G6
+    let chops: [[f32; 4]; 8] = [
+        [57.0, 60.0, 64.0, 67.0], [55.0, 59.0, 62.0, 64.0], [53.0, 60.0, 64.0, 69.0], [55.0, 59.0, 62.0, 64.0],
+        [57.0, 60.0, 62.0, 65.0], [57.0, 60.0, 64.0, 67.0], [53.0, 60.0, 64.0, 69.0], [55.0, 59.0, 62.0, 64.0]
+    ]
+    for b in 0..16u64 {
+        // Leave the delay returns exposed during the breakdown.
+        for beat in 0..4u64 {
+            if b == 8 || (b == 9 && beat < 2) || (b % 4 == 3 && beat >= 2) { continue }
+            for k in 0..4u64 {
+                let level: f32 = if beat % 2 == 0 { 0.103 } else { 0.072 }
+                hit(mut s, .Organ, b * 16 + beat * 4 + 2, chops[b % 8][k], 0.92, level,
+                    (k.to_f32() - 1.5) * 0.32, 3.0 * k.to_f32())
+            }
+        }
+        let phrase: Vec<(u64, f32, f32)> = match b {
+            0 | 10 => [(3, 76.0, 2.0), (6, 72.0, 2.0), (9, 69.0, 5.0)]
+            1 => [(0, 67.0, 4.0), (6, 71.0, 3.0), (10, 69.0, 3.0)]
+            3 => [(4, 64.0, 2.0), (7, 67.0, 2.0), (10, 71.0, 4.0)]
+            4 | 12 => [(0, 74.0, 5.0), (7, 72.0, 2.0), (10, 69.0, 3.0)]
+            5 => [(2, 67.0, 2.0), (5, 69.0, 6.0)]
+            6 => [(4, 69.0, 2.0), (7, 72.0, 2.0), (10, 76.0, 4.0)]
+            7 => [(0, 74.0, 4.0), (6, 71.0, 4.0)]
+            11 => [(0, 67.0, 5.0), (7, 71.0, 2.0), (10, 76.0, 5.0)]
+            13 => [(2, 72.0, 3.0), (6, 76.0, 2.0), (9, 79.0, 5.0)]
+            14 => [(0, 77.0, 4.0), (6, 76.0, 2.0), (9, 72.0, 5.0)]
+            15 => [(0, 71.0, 3.0), (4, 67.0, 3.0)]
+            _ => []
+        }
+        line(mut s, .Reed, b, phrase, 0.149, -0.17)
+    }
+    space(mut s, 0.52, 5)
+    let roots: [f32; 8] = [33.0, 31.0, 41.0, 40.0, 38.0, 33.0, 41.0, 31.0]
+    for b in 0..16u64 {
+        let r = roots[b % 8]
+        let fifth = if r > 36.0 { r - 5.0 } else { r + 7.0 }
+        let third = r + (if r == 31.0 || r == 41.0 { 4.0 } else { 3.0 })
+        if b % 2 == 0 {
+            line(mut s, .Bass, b, [(0, r, 4.8), (6, fifth, 1.5), (9, r + 12.0, 2.4), (12, third, 1.7), (14, r, 1.8)], 0.225, 0.0)
+        } else {
+            line(mut s, .Bass, b, [(1, r, 4.6), (7, third, 1.5), (10, fifth, 2.8), (14, r, 1.7)], 0.225, 0.0)
+        }
+        drums(mut s, b, .Kick, if b % 4 == 3 { "........X....x.." } else { "........X......." }, 0.424)
+        drums(mut s, b, .Rim, if b % 4 == 3 { ".......oX..o..x." } else { "........X......." }, 0.255)
+        if b != 8 {
+            drums(mut s, b, .Hat, "x.X.x.Xox.X.x.X.", 0.185)
+            drums(mut s, b, .Snare, "........x.......", 0.215)
+        }
+    }
+    master(mut s, 1.0)
+    s.mix
+}
+
+pub fn render_record(ix: u64) -> audio.Buffer {
+    match ix { 0 => night_bus(), 1 => coin_op(), _ => low_tide() }
+}

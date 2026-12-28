@@ -1,0 +1,518 @@
+/// The turntable in three dimensions, ray traced on the CPU into the image the window shows.
+/// World units are deck points: `x` right, `z` towards the viewer, `y` up from the top of the plinth.
+///
+/// Everything that stands still is traced once per camera position and kept in `Stage.cache`.
+/// Each frame then adds what moves: the liquid, the label, the strobe dots, the arm and its shadow.
+namespace blood_turntable
+
+pub const VIEW_W: f32 = 800.0
+pub const VIEW_H: f32 = 660.0
+pub const PW: u64 = 1600u64
+pub const PH: u64 = 1320u64
+const DENSITY: f32 = 2.0
+const FOCAL: f32 = 1010.0
+const TOP: f32 = 19.0 // height of the record surface
+const PIVOT_Y: f32 = 42.0
+const FAR: f32 = 1.0e9
+
+@derive(Copy) pub struct V3 { x: f32, y: f32, z: f32 }
+@inline fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+@inline fn V3.add(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline fn V3.sub(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline fn V3.mul(a: V3, k: f32) -> V3 { V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+@inline fn V3.tint(a: V3, b: V3) -> V3 { V3 { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+@inline fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline fn V3.unit(a: V3) -> V3 { a.mul(1.0 / std.f32.sqrt(a.dot(a) + 1.0e-12)) }
+@inline fn V3.mix(a: V3, b: V3, k: f32) -> V3 { a.mul(1.0 - k).add(b.mul(k)) }
+@inline fn cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+@inline fn mirror(d: V3, n: V3) -> V3 { d.sub(n.mul(2.0 * d.dot(n))) }
+@inline fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = std.num.clamp((x - lo) / (hi - lo), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+@inline fn sq(x: f32) -> f32 { x * x }
+@inline fn hyp(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// Where the viewer is: an orbit around the middle of the deck.
+@derive(Copy, Eq) pub struct Orbit { yaw: f32 = 0.30, pitch: f32 = 0.86 }
+
+@derive(Copy) pub struct Camera { at: V3, ahead: V3, right: V3, up: V3 }
+
+pub fn Orbit.camera(o: Orbit) -> Camera {
+    let c = std.f32.cos(o.pitch)
+    let back = v3(std.f32.sin(o.yaw) * c, std.f32.sin(o.pitch), std.f32.cos(o.yaw) * c)
+    let ahead = back.mul(-1.0)
+    let right = cross(ahead, v3(0.0, 1.0, 0.0)).unit()
+    Camera { at: v3(322.0, -4.0, 292.0).add(back.mul(1200.0)), ahead, right, up: cross(right, ahead) }
+}
+
+@inline fn Camera.ray(c: Camera, x: f32, y: f32) -> V3 {
+    c.ahead.mul(FOCAL).add(c.right.mul(x - VIEW_W * 0.5)).add(c.up.mul(VIEW_H * 0.5 - y)).unit()
+}
+
+/// The deck point under view point (`x`, `y`) at height `h`.
+pub fn Camera.touch(c: Camera, x: f32, y: f32, h: f32) -> (f32, f32) {
+    let d = c.ray(x, y)
+    let t = (h - c.at.y) / d.y
+    (c.at.x + d.x * t, c.at.z + d.z * t)
+}
+
+/// The view point where world point `p` appears.
+pub fn Camera.project(c: Camera, p: V3) -> (f32, f32) {
+    let q = p.sub(c.at)
+    let k = FOCAL / q.dot(c.ahead)
+    (VIEW_W * 0.5 + q.dot(c.right) * k, VIEW_H * 0.5 - q.dot(c.up) * k)
+}
+
+// Light.
+
+const SUN: V3 = V3 { x: -0.4613, y: 0.7843, z: -0.4152 }
+
+/// The room the metal and the liquid reflect: a dark studio with a softbox and a strip light.
+fn room(d: V3) -> V3 {
+    let up = std.num.max(d.y, 0.0)
+    let c = v3(0.030, 0.032, 0.040).add(v3(0.16, 0.17, 0.20).mul(up))
+    if d.y > 0.03 {
+        let a = d.x / d.y
+        let b = d.z / d.y
+        let box = smooth(0.50, 0.30, (a + 1.35).abs()) * smooth(0.80, 0.55, (b + 0.25).abs())
+        c = c.add(v3(3.0, 2.85, 2.6).mul(box))
+        let strip = smooth(0.26, 0.10, (a - 1.25).abs()) * smooth(1.9, 1.3, b.abs())
+        c = c.add(v3(0.75, 0.95, 1.25).mul(strip))
+    }
+    c
+}
+
+fn hash(x: f32, y: f32) -> f32 {
+    let s = std.f32.sin(x * 12.9898 + y * 78.233) * 43758.547
+    s - std.f32.floor(s)
+}
+
+fn noise(x: f32, y: f32) -> f32 {
+    let i = std.f32.floor(x)
+    let j = std.f32.floor(y)
+    let u = smooth(0.0, 1.0, x - i)
+    let v = smooth(0.0, 1.0, y - j)
+    let a = hash(i, j) * (1.0 - u) + hash(i + 1.0, j) * u
+    let b = hash(i, j + 1.0) * (1.0 - u) + hash(i + 1.0, j + 1.0) * u
+    a * (1.0 - v) + b * v
+}
+
+fn walnut(x: f32, z: f32) -> V3 {
+    let bend = noise(x * 0.006, z * 0.02) * 5.0
+    let ring = 0.55 * std.f32.sin((z * 0.055 + bend) * 2.2) + 0.45 * std.f32.sin(z * 0.61 + bend * 5.0 + 3.0 * noise(x * 0.012, z * 0.11))
+    let pore = noise(x * 0.05, z * 1.7)
+    v3(0.135, 0.052, 0.021).mix(v3(0.066, 0.024, 0.011), 0.5 + 0.5 * ring).mul(0.72 + 0.5 * pore)
+}
+
+/// How much of the sun a disc of radius `r` at height `h` lets through to `p`.
+fn disc_shade(p: V3, cx: f32, cz: f32, r: f32, h: f32) -> f32 {
+    if p.y >= h { return 1.0 }
+    let t = (h - p.y) / SUN.y
+    let d = hyp(p.x + SUN.x * t - cx, p.z + SUN.z * t - cz) - r
+    let soft = 2.0 + (h - p.y) * 0.45
+    smooth(-soft, soft, d)
+}
+
+fn plinth_edge(x: f32, z: f32) -> f32 {
+    let ax = (x - 322.0).abs() - 312.0
+    let az = (z - 288.0).abs() - 244.0
+    hyp(std.num.max(ax, 0.0), std.num.max(az, 0.0)) - 26.0
+}
+
+// Shapes. Each returns the distance along the ray, or `FAR`.
+
+@derive(Copy) struct Hit { t: f32, n: V3 }
+
+fn post(o: V3, d: V3, cx: f32, cz: f32, r: f32, y0: f32, y1: f32) -> Hit {
+    let miss = Hit { t: FAR, n: v3(0.0, 1.0, 0.0) }
+    let x = o.x - cx
+    let z = o.z - cz
+    // The viewer is always above the deck, so the top cap comes first.
+    let t = (y1 - o.y) / d.y
+    let hx = x + d.x * t
+    let hz = z + d.z * t
+    let hr = hx * hx + hz * hz
+    if hr <= r * r {
+        let edge = smooth(r - 1.8, r, std.f32.sqrt(hr)) * 0.8
+        let k = edge / (std.f32.sqrt(hr) + 0.001)
+        return Hit { t, n: v3(hx * k, 1.0, hz * k).unit() }
+    }
+    let a = d.x * d.x + d.z * d.z
+    let b = x * d.x + z * d.z
+    let disc = b * b - a * (x * x + z * z - r * r)
+    if disc <= 0.0 { return miss }
+    let s = (-b - std.f32.sqrt(disc)) / a
+    let y = o.y + d.y * s
+    if s <= 0.0 || y < y0 || y > y1 { return miss }
+    Hit { t: s, n: v3((x + d.x * s) / r, 0.0, (z + d.z * s) / r) }
+}
+
+fn brick(o: V3, d: V3, lo: V3, hi: V3) -> Hit {
+    let ax = (lo.x - o.x) / d.x
+    let bx = (hi.x - o.x) / d.x
+    let ay = (lo.y - o.y) / d.y
+    let by = (hi.y - o.y) / d.y
+    let az = (lo.z - o.z) / d.z
+    let bz = (hi.z - o.z) / d.z
+    let nx = std.num.min(ax, bx)
+    let ny = std.num.min(ay, by)
+    let nz = std.num.min(az, bz)
+    let near = std.num.max(nx, std.num.max(ny, nz))
+    let far = std.num.min(std.num.max(ax, bx), std.num.min(std.num.max(ay, by), std.num.max(az, bz)))
+    if near > far || near <= 0.0 { return Hit { t: FAR, n: v3(0.0, 1.0, 0.0) } }
+    let n = if near == nx { v3(if d.x > 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0) }
+        else if near == ny { v3(0.0, if d.y > 0.0 { -1.0 } else { 1.0 }, 0.0) }
+        else { v3(0.0, 0.0, if d.z > 0.0 { -1.0 } else { 1.0 }) }
+    Hit { t: near, n }
+}
+
+/// A cylinder lying along `x` with its axis at `y = 0, z = 0`.
+fn rod(o: V3, d: V3, r: f32, x0: f32, x1: f32) -> Hit {
+    let miss = Hit { t: FAR, n: v3(0.0, 1.0, 0.0) }
+    let a = d.y * d.y + d.z * d.z
+    let b = o.y * d.y + o.z * d.z
+    let disc = b * b - a * (o.y * o.y + o.z * o.z - r * r)
+    if disc <= 0.0 { return miss }
+    let s = (-b - std.f32.sqrt(disc)) / a
+    let x = o.x + d.x * s
+    if s > 0.0 && x >= x0 && x <= x1 {
+        return Hit { t: s, n: v3(0.0, (o.y + d.y * s) / r, (o.z + d.z * s) / r) }
+    }
+    let end = if d.x > 0.0 { x0 } else { x1 }
+    let t = (end - o.x) / d.x
+    let y = o.y + d.y * t
+    let z = o.z + d.z * t
+    if t > 0.0 && y * y + z * z <= r * r { return Hit { t, n: v3(if d.x > 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0) } }
+    miss
+}
+
+// The still parts.
+
+@derive(Copy, Eq) enum Part { Still, Vinyl, Label, Rim }
+
+/// One traced pixel: its still colour, where it is, and how much light its moving part gets.
+@derive(Copy)
+pub struct Px { c: V3, p: V3, t: f32, light: f32, part: Part }
+
+fn metal(d: V3, n: V3, tone: V3) -> V3 {
+    let sun = std.num.max(n.dot(SUN), 0.0)
+    room(mirror(d, n)).tint(tone).add(tone.mul(0.05 + 0.16 * sun))
+}
+
+fn trace(o: V3, d: V3) -> Px {
+    let best = FAR
+    let n = v3(0.0, 1.0, 0.0)
+    let id: u32 = 0u32
+    let try_post: [(f32, f32, f32, f32, f32); 8] = [
+        (CX, CY, 234.0, 1.0, 15.0), (CX, CY, R_DISC, 15.0, TOP), (CX, CY, 3.6, TOP, 30.0),
+        (PX, PY, 46.0, 0.0, 9.0), (PX, PY, 27.0, 9.0, 27.0), (PX, PY, 15.0, 27.0, 54.0),
+        (48.0, 505.0, 21.0, 0.0, 9.0), (550.4, 306.0, 6.0, 0.0, 29.0),
+    ]
+    for i in 0..8u64 {
+        let (cx, cz, r, y0, y1) = try_post[i]
+        let h = post(o, d, cx, cz, r, y0, y1)
+        if h.t < best { best = h.t; n = h.n; id = i.to_u32() + 1u32 }
+    }
+    // Plinth: its top, then its rounded walls.
+    if best >= FAR {
+        let t = -o.y / d.y
+        let e = plinth_edge(o.x + d.x * t, o.z + d.z * t)
+        if e < 0.0 {
+            best = t
+            id = 20u32
+            if e > -3.0 {
+                let q = v3(o.x + d.x * t, 0.0, o.z + d.z * t)
+                let gx = plinth_edge(q.x + 0.5, q.z) - plinth_edge(q.x - 0.5, q.z)
+                let gz = plinth_edge(q.x, q.z + 0.5) - plinth_edge(q.x, q.z - 0.5)
+                let k = (e + 3.0) / 3.0
+                n = v3(gx * k, 1.0, gz * k).unit()
+            }
+        } else {
+            let wall = [
+                brick(o, d, v3(-16.0, -46.0, 44.0), v3(660.0, 0.0, 532.0)),
+                brick(o, d, v3(10.0, -46.0, 18.0), v3(634.0, 0.0, 558.0)),
+                post(o, d, 10.0, 44.0, 26.0, -46.0, 0.0), post(o, d, 634.0, 44.0, 26.0, -46.0, 0.0),
+                post(o, d, 10.0, 532.0, 26.0, -46.0, 0.0), post(o, d, 634.0, 532.0, 26.0, -46.0, 0.0),
+            ]
+            for h in wall { if h.t < best { best = h.t; n = h.n; id = 21u32 } }
+        }
+    }
+    if best >= FAR {
+        // The table fades into the dark.
+        let t = (-58.0 - o.y) / d.y
+        if d.y > -0.02 { return Px { c: v3(0.006, 0.006, 0.008), p: o.add(d.mul(4000.0)), t: FAR, light: 0.0, part: .Still } }
+        let p = o.add(d.mul(t))
+        let far = hyp(p.x - 200.0, p.z - 200.0)
+        let q = 48.0 / SUN.y
+        let edge = plinth_edge(p.x + SUN.x * q, p.z + SUN.z * q)
+        let under = plinth_edge(p.x, p.z)
+        let lit = smooth(-20.0, 34.0, edge) * (0.45 + 0.55 * smooth(-10.0, 60.0, under))
+        let pool = std.f32.exp(-far * far / 420000.0)
+        let c = v3(0.050, 0.047, 0.056).mul(pool * (0.16 + 0.84 * lit)).add(v3(0.006, 0.006, 0.008))
+        return Px { c, p, t, light: 0.0, part: .Still }
+    }
+    let p = o.add(d.mul(best))
+    let sun = std.num.max(n.dot(SUN), 0.0)
+    let glance = std.num.max(-d.dot(n), 0.0)
+    let fresnel = 0.04 + 0.96 * sq(sq(1.0 - glance)) * (1.0 - glance)
+    if id == 20u32 || id == 21u32 {
+        let wood = if n.y > 0.4 { walnut(p.x, p.z) } else { walnut(p.x + p.z * 0.4, p.y * 1.6 + 90.0) }
+        let lit = disc_shade(p, CX, CY, 234.0, 15.0) * disc_shade(p, PX, PY, 46.0, 9.0) * disc_shade(p, PX, PY, 27.0, 27.0)
+            * disc_shade(p, 48.0, 505.0, 21.0, 9.0) * disc_shade(p, 550.4, 306.0, 6.0, 29.0)
+        let near = std.num.min(hyp(p.x - CX, p.z - CY) - 234.0, hyp(p.x - PX, p.z - PY) - 46.0)
+        let open = if id == 20u32 { 1.0 - 0.55 * std.f32.exp(-std.num.max(near, 0.0) / 9.0) } else { 0.8 }
+        let c = wood.mul(0.34 * open + 1.75 * sun * lit).add(room(mirror(d, n)).mul(fresnel * (0.35 + 0.65 * lit)))
+        return Px { c, p, t: best, light: 0.0, part: .Still }
+    }
+    let rx = p.x - CX
+    let rz = p.z - CY
+    let r = hyp(rx, rz)
+    if id == 2u32 && n.y > 0.4 {
+        if r < R_LABEL {
+            return Px { c: room(mirror(d, n)).mul(fresnel * 0.5), p, t: best, light: 0.20 + 0.95 * sun, part: .Label }
+        }
+        // Grooves scatter light into a bow tie: bright where the half vector crosses them.
+        let along = v3(-rz / r, 0.0, rx / r)
+        let half = SUN.sub(d).unit()
+        let off = 1.0 - sq(along.dot(half))
+        let gap = smooth(0.5, 1.6, std.num.min((r - 126.0).abs(), (r - 163.0).abs()))
+        let band = smooth(R_IN - 2.0, R_IN + 2.0, r) * smooth(R_OUT + 3.0, R_OUT - 1.0, r)
+        let cut = 0.72 + 0.28 * std.f32.sin(r * 2.1) * std.f32.sin(r * 0.37 + 1.0)
+        let tie = std.f32.exp((off - 1.0) * 95.0) * 0.20 + std.f32.exp((off - 1.0) * 14.0) * 0.012
+        let c = v3(0.009, 0.009, 0.011).add(v3(1.0, 0.95, 0.88).mul(tie * band * gap * cut))
+            .add(room(mirror(d, n)).mul(fresnel * (1.0 - 0.75 * band * gap)))
+        return Px { c, p, t: best, light: 1.0, part: .Vinyl }
+    }
+    if id == 2u32 {
+        return Px { c: v3(0.012, 0.012, 0.014).add(room(mirror(d, n)).mul(fresnel)), p, t: best, light: 0.0, part: .Still }
+    }
+    if id == 1u32 && n.y > 0.6 {
+        // Turned aluminium, brushed in circles.
+        let along = v3(-rz / r, 0.0, rx / r)
+        let off = 1.0 - sq(along.dot(SUN.sub(d).unit()))
+        let shade = disc_shade(p, CX, CY, R_DISC, TOP)
+        let c = v3(0.10, 0.10, 0.105).add(v3(1.0, 0.97, 0.92).mul(std.f32.exp((off - 1.0) * 30.0) * 0.42 * (0.3 + 0.7 * shade)))
+        return Px { c, p, t: best, light: 0.0, part: .Still }
+    }
+    if id == 1u32 {
+        return Px { c: metal(d, n, v3(0.62, 0.62, 0.64)), p, t: best, light: 1.0, part: .Rim }
+    }
+    let tone = if id == 4u32 { v3(0.16, 0.16, 0.17) } else if id == 5u32 { v3(0.55, 0.55, 0.57) } else if id == 8u32 { v3(0.12, 0.12, 0.13) } else { v3(0.80, 0.79, 0.78) }
+    Px { c: metal(d, n, tone), p, t: best, light: 0.0, part: .Still }
+}
+
+/// Four rays a pixel; what moves is weighted by how many of them it covers.
+fn trace_smooth(cam: Camera, x: f32, y: f32) -> Px {
+    let mid = trace(cam.at, cam.ray(x + 0.06, y + 0.19))
+    let c = mid.c
+    let light = mid.light
+    let more: [(f32, f32); 3] = [(-0.19, 0.06), (0.19, -0.06), (-0.06, -0.19)]
+    for i in 0..3u64 {
+        let (dx, dy) = more[i]
+        let s = trace(cam.at, cam.ray(x + dx, y + dy))
+        c = c.add(s.c)
+        if s.part == mid.part { light += s.light }
+    }
+    Px { c: c.mul(0.25), light: light * 0.25, ..mid }
+}
+
+// The moving parts.
+
+/// The arm this frame: the ray is turned into its frame, where every part lies along an axis.
+@derive(Copy)
+struct ArmPose { pivot: V3, along: V3, over: V3, side: V3 }
+
+fn arm_pose(theta: f32, lift: f32) -> ArmPose {
+    let drop = (11.5 - lift) / ARM
+    let along = v3(std.f32.cos(theta), -drop, std.f32.sin(theta)).unit()
+    let side = v3(-std.f32.sin(theta), 0.0, std.f32.cos(theta))
+    ArmPose { pivot: v3(PX, PIVOT_Y, PY), along, over: cross(side, along), side }
+}
+
+@inline fn ArmPose.into(a: ArmPose, d: V3) -> V3 { v3(d.dot(a.along), d.dot(a.over), d.dot(a.side)) }
+@inline fn ArmPose.out(a: ArmPose, d: V3) -> V3 { a.along.mul(d.x).add(a.over.mul(d.y)).add(a.side.mul(d.z)) }
+
+/// The arm's colour along a ray, if it is in front of `limit`.
+fn arm_hit(a: ArmPose, at: V3, d: V3, limit: f32, ink: V3) -> Option<V3> {
+    let o = a.into(at.sub(a.pivot))
+    let e = a.into(d)
+    let best = limit
+    let n = v3(0.0, 1.0, 0.0)
+    let tone = v3(0.86, 0.86, 0.88)
+    let parts = [
+        rod(o, e, 3.8, -40.0, 268.0), rod(o, e, 15.5, -66.0, -36.0), rod(o, e, 6.0, 254.0, 266.0),
+        brick(o, e, v3(264.0, -4.0, -9.0), v3(316.0, 3.5, 9.0)),
+        brick(o, e, v3(288.0, 0.5, 9.0), v3(293.0, 2.5, 27.0)),
+        brick(o, e, v3(296.0, -9.0, -6.0), v3(314.0, -4.0, 6.0)),
+        brick(o, e, v3(309.0, -11.5, -1.2), v3(311.4, -9.0, 1.2)),
+    ]
+    let which: u64 = 99
+    for i in 0..7u64 { if parts[i].t < best { best = parts[i].t; n = parts[i].n; which = i } }
+    if which == 99 { return .None }
+    if which == 1 { tone = v3(0.20, 0.20, 0.21) }
+    if which == 3 { tone = v3(0.30, 0.30, 0.32) }
+    if which == 5 || which == 6 { tone = ink }
+    let m = a.out(n)
+    let c = metal(d, m, tone)
+    if which == 5 || which == 6 { c = ink.mul(0.35 + 0.8 * std.num.max(m.dot(SUN), 0.0)) }
+    .Some(c)
+}
+
+/// How much sun the arm lets through to `p`.
+fn arm_shade(theta: f32, p: V3, lift: f32) -> f32 {
+    let t = (PIVOT_Y - 6.0 + lift * 0.6 - p.y) / SUN.y
+    if t <= 0.0 { return 1.0 }
+    let x = p.x + SUN.x * t - PX
+    let z = p.z + SUN.z * t - PY
+    let c = std.f32.cos(theta)
+    let s = std.f32.sin(theta)
+    let along = x * c + z * s
+    let across = (z * c - x * s).abs()
+    let wide = if along > 262.0 { 9.0 } else if along < -34.0 { 14.0 } else { 3.4 }
+    let past = std.num.max(std.num.max(along - 316.0, -66.0 - along), 0.0)
+    let soft = 1.5 + t * 0.16
+    1.0 - 0.72 * smooth(soft, -soft, hyp(past, std.num.max(across - wide, 0.0)) + std.num.min(across - wide, 0.0))
+}
+
+fn label_ink(x: f32, y: f32, ink: V3, dark: V3) -> V3 {
+    let r = hyp(x, y)
+    let a = std.f32.atan2(y, x)
+    if a < 0.0 { a += motion.TAU }
+    let on = smooth(1.3, 0.5, (r - 65.0).abs())
+    if a < 2.1 { on = std.num.max(on, smooth(7.0, 6.2, (r - 46.0).abs())) }
+    if a > 3.5 && a < 4.8 {
+        let k = std.num.min(std.num.min((r - 34.0).abs(), (r - 44.0).abs()), (r - 54.0).abs())
+        on = std.num.max(on, smooth(2.0, 1.2, k))
+    }
+    ink.mix(dark, on)
+}
+
+/// Everything one frame depends on.
+@derive(Copy, Eq)
+pub struct Pose { record: u64, angle: f32, theta: f32, lift: f32, motor: bool, orbit: Orbit, orbiting: bool }
+
+pub struct Stage {
+    cache: Vec<Px>
+    bytes: Vec<u8>
+    gamma: Vec<u8>
+    orbit: Option<Orbit> = .None
+    rough: bool = false
+    last: Option<Pose> = .None
+}
+
+pub fn Stage.new() -> Stage {
+    let gamma: Vec<u8> = []
+    for i in 0..4096u64 {
+        // Filmic roll-off, then sRGB. The table is spaced by square root to keep the darks smooth.
+        let v = sq(i.to_f32() / 4095.0) * 4.0
+        let f = v * (2.51 * v + 0.03) / (v * (2.43 * v + 0.59) + 0.14)
+        let s = std.f32.pow(std.num.clamp(f, 0.0, 1.0), 1.0 / 2.2)
+        gamma.push((s * 255.0 + 0.5).to_u8())
+    }
+    let blank = Px { c: v3(0.0, 0.0, 0.0), p: v3(0.0, 0.0, 0.0), t: FAR, light: 0.0, part: .Still }
+    Stage { cache: Vec.filled<Px>(PW * PH, blank), bytes: Vec.filled<u8>(PW * PH * 4, 255u8), gamma }
+}
+
+@inline fn tone_byte(gamma: [u8], v: f32) -> u8 {
+    gamma[(std.f32.sqrt(std.num.clamp(v * 0.25, 0.0, 1.0)) * 4095.0).to_u64()]
+}
+
+fn segment_far(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    let k = std.num.clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy + 0.001), 0.0, 1.0)
+    hyp(px - ax - dx * k, py - ay - dy * k)
+}
+
+fn rgb(c: ui.Color) -> V3 { v3(c.r, c.g, c.b) }
+
+/// Draws one frame into `Stage.bytes` as BGRA.
+pub fn Stage.render(mut st: Stage, pose: Pose, wet: [Wet]) needs { std.tasks.Tasks } {
+    let cam = pose.orbit.camera()
+    let same = match st.orbit { .Some(o) => o == pose.orbit, .None => false }
+    if !same || (st.rough && !pose.orbiting) {
+        let rough = pose.orbiting
+        std.tasks.par_for_chunks_mut(mut st.cache, PW * 8, |chunk: u64, mut out: [Px]| -> () {
+            for i in 0..out.len() {
+                let x = ((i % PW).to_f32() + 0.5) / DENSITY
+                let y = ((chunk * 8 + i / PW).to_f32() + 0.5) / DENSITY
+                out[i] = if rough { trace(cam.at, cam.ray(x, y)) } else { trace_smooth(cam, x, y) }
+            }
+        })
+        st.orbit = .Some(pose.orbit)
+        st.rough = rough
+    }
+    // While only the platter turns, the still pixels already hold the right colour.
+    let turning = match st.last { .Some(l) => Pose { angle: pose.angle, ..l } == pose, .None => false }
+    st.last = .Some(pose)
+    let sl = sleeve(pose.record)
+    let ink = rgb(sl.ink)
+    let dark = rgb(sl.dark)
+    let ca = std.f32.cos(pose.angle)
+    let sa = std.f32.sin(pose.angle)
+    let arm = arm_pose(pose.theta, pose.lift)
+    let (ax, ay) = cam.project(arm.pivot.add(arm.along.mul(-66.0)))
+    let (bx, by) = cam.project(arm.pivot.add(arm.along.mul(316.0)))
+    let (lx, ly) = cam.project(v3(48.0, 9.0, 505.0))
+    let cache: [Px] = st.cache
+    let gamma: [u8] = st.gamma
+    std.tasks.par_for_chunks_mut(mut st.bytes, PW * 4 * 8, |chunk: u64, mut out: [u8]| -> () {
+        for i in 0..(out.len() / 4) {
+            let px = cache[chunk * PW * 8 + i]
+            if turning && px.part == .Still { continue }
+            let c = px.c
+            let vx = ((i % PW).to_f32() + 0.5) / DENSITY
+            let vy = ((chunk * 8 + i / PW).to_f32() + 0.5) / DENSITY
+            if px.part != .Still {
+                let x = px.p.x - CX
+                let z = px.p.z - CY
+                // Into the record's spinning frame.
+                let rx = x * ca + z * sa
+                let rz = z * ca - x * sa
+                match px.part {
+                    .Vinyl => {
+                        let w = wet_at(wet, rx, rz)
+                        let on = smooth(0.03, 0.30, w.a) * px.light
+                        if on > 0.0 {
+                            let n = v3(w.nx * ca - w.nz * sa, w.ny + 0.02, w.nx * sa + w.nz * ca).unit()
+                            let d = px.p.sub(cam.at).unit()
+                            let sun = std.num.max(n.dot(SUN), 0.0)
+                            let face = std.num.max(-n.dot(d), 0.0)
+                            let f = 0.05 + 0.95 * sq(sq(1.0 - face)) * (1.0 - face)
+                            let glint = std.f32.exp((n.dot(SUN.sub(d).unit()) - 1.0) * 420.0)
+                            let body = ink.tint(ink).mul(0.10 + 0.30 * sun).add(ink.mul(0.42 * sq(1.0 - n.y) + 0.22 * sun * sun))
+                            let wetc = body.add(room(mirror(d, n)).mul(f + 0.10)).add(v3(1.0, 0.96, 0.9).mul(glint * 2.4))
+                            c = c.mix(wetc, on)
+                        }
+                    }
+                    .Label => c = c.add(label_ink(rx, rz, ink, dark).mul(px.light))
+                    .Rim => {
+                        let turn = std.f32.atan2(rz, rx) * 96.0 / motion.TAU
+                        let at = (turn - std.f32.floor(turn) - 0.5).abs() * 15.3
+                        let dot = smooth(4.6, 3.6, hyp(at, px.p.y - 8.0)) * px.light
+                        c = c.mix(v3(0.02, 0.02, 0.022), dot * 0.9)
+                    }
+                    .Still => {}
+                }
+            }
+            if px.t < FAR && px.p.y > -2.0 { c = c.mul(arm_shade(pose.theta, px.p, pose.lift)) }
+            if pose.motor {
+                let g = hyp(vx - lx, vy - ly)
+                if g < 60.0 { c = c.add(v3(1.0, 0.16, 0.05).mul(1.6 * smooth(5.0, 3.6, g) + 0.22 * std.f32.exp(-g * g / 260.0))) }
+            }
+            if segment_far(vx, vy, ax, ay, bx, by) < 40.0 {
+                let sum = v3(0.0, 0.0, 0.0)
+                let offs: [(f32, f32); 4] = [(0.06, 0.19), (-0.19, 0.06), (0.19, -0.06), (-0.06, -0.19)]
+                for k in 0..4u64 {
+                    let (ox, oy) = offs[k]
+                    sum = sum.add(arm_hit(arm, cam.at, cam.ray(vx + ox, vy + oy), px.t, ink) ?? c)
+                }
+                c = sum.mul(0.25)
+            }
+            out[i * 4] = tone_byte(gamma, c.z)
+            out[i * 4 + 1] = tone_byte(gamma, c.y)
+            out[i * 4 + 2] = tone_byte(gamma, c.x)
+        }
+    })
+}
