@@ -17,7 +17,7 @@ These are the Season 3 source folders currently in this repo. The published vide
 | Video | Watch | Source code |
 | --- | --- | --- |
 | [BLOOD is the hottest new programming language (OpenCode's Rust killer?)](https://youtu.be/r90jo_GEr70) | [![BLOOD is the hottest new programming language (OpenCode's Rust killer?)](assets/thumbnails/blood-turntable.png)](https://youtu.be/r90jo_GEr70) | [`src/blood-turntable`](src/blood-turntable) |
-| Code Mode Explained: Claude Code, Pi + Cloudflare (3 Demos) | ![Code Mode Explained: Claude Code, Pi + Cloudflare (3 Demos)](assets/thumbnails/code-mode-explained.png)<br>Coming soon |  |
+| [Code Mode Explained: Claude Code, Pi + Cloudflare (3 Demos)](https://youtu.be/W6ZqO9a1fMs) | [![Code Mode Explained: Claude Code, Pi + Cloudflare (3 Demos)](assets/thumbnails/code-mode-explained.png)](https://youtu.be/W6ZqO9a1fMs) |  |
 | [How I Ship Software with Claude Code](https://youtu.be/_q0y7oxFuxY) | [![How I Ship Software with Claude Code](assets/thumbnails/claude-code-ship.png)](https://youtu.be/_q0y7oxFuxY) |  |
 | [Build Your Always-On Local AI Content Machine with the Olares One](https://youtu.be/fL_4ZgTCI9k) | [![Build Your Always-On Local AI Content Machine with the Olares One](assets/thumbnails/olares-one-local-ai.png)](https://youtu.be/fL_4ZgTCI9k) | [`src/olares-one-local-ai`](src/olares-one-local-ai) |
 | [5 Token Saving Tools for Coding Agents: RTK, Ponytail, Headroom + More (Full Setup Guide)](https://youtu.be/Z4R8KfzaC5s) | [![5 Token Saving Tools for Coding Agents: RTK, Ponytail, Headroom + More (Full Setup Guide)](assets/thumbnails/token-savers.png)](https://youtu.be/Z4R8KfzaC5s) | [`src/token-savers`](src/token-savers) |
